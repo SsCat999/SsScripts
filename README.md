@@ -51,7 +51,7 @@ curl -fsSL https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock/u
 curl -fsSL https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock/uninstall-colocated.sh | sudo env RELAYDOCK_PURGE=0 bash
 ```
 
-## 管理菜单（推荐，类似 3x-ui）
+## 管理菜单（推荐）
 
 ```bash
 # 首次：下载并打开菜单（安装/更新/卸载/启停/日志）

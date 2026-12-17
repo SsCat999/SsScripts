@@ -1,5 +1,5 @@
 #!/bin/sh
-# RelayDock one-click control (like x-ui / 3x-ui menu).
+# RelayDock one-click control menu.
 # First use / reinstall menu:
 #   curl -fsSL https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock/relaydock.sh | sudo bash
 # After install, use local command:
