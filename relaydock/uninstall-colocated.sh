@@ -5,7 +5,7 @@
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "$0")" 2>/dev/null && pwd || true)"
-SCRIPT_BASE="${RELAYDOCK_SCRIPT_BASE:-${SCRIPT_DIR:-https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock}}"
+SCRIPT_BASE="${RELAYDOCK_SCRIPT_BASE:-${SCRIPT_DIR:-https://raw.githubusercontent.com/SsCat999/SsScripts/main/relaydock}}"
 
 run_one() {
   name="$1"

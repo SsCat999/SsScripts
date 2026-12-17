@@ -2,14 +2,14 @@
 # Install or upgrade relaydock-service.
 #
 # Interactive (asks domain/IP, listen, DB, admin) — default for first install:
-#   curl -fsSL https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock/install-service.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/SsCat999/SsScripts/main/relaydock/install-service.sh | sudo bash
 #
 # Non-interactive:
 #   curl -fsSL .../install-service.sh | sudo env RELAYDOCK_NONINTERACTIVE=1 bash -s -- https://panel.example.com
 #   # or pre-set RELAYDOCK_PUBLIC_URL / RELAYDOCK_DB_DRIVER / ...
 set -eu
 
-REPO="${RELAYDOCK_REPO:-ShunziMe/SsScripts}"
+REPO="${RELAYDOCK_REPO:-SsCat999/SsScripts}"
 VERSION="${RELAYDOCK_VERSION:-v0.1.11}"
 PREFIX="${RELAYDOCK_PREFIX:-/opt/relaydock}"
 BIN_DIR="${PREFIX}/bin"

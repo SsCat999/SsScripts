@@ -1,13 +1,13 @@
 #!/bin/sh
 # RelayDock one-click control menu.
 # First use / reinstall menu:
-#   curl -fsSL https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock/relaydock.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/SsCat999/SsScripts/main/relaydock/relaydock.sh | sudo bash
 # After install, use local command:
 #   relaydock
 #   relaydock status|start|stop|restart|update|uninstall|log
 set -eu
 
-SCRIPT_BASE="${RELAYDOCK_SCRIPT_BASE:-https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock}"
+SCRIPT_BASE="${RELAYDOCK_SCRIPT_BASE:-https://raw.githubusercontent.com/SsCat999/SsScripts/main/relaydock}"
 CTL_PATH="/usr/local/bin/relaydock"
 SERVICE_UNIT="relaydock"
 AGENT_UNIT="relaydock-agent"

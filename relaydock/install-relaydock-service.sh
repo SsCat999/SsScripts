@@ -1,9 +1,9 @@
 #!/bin/sh
 # Install or upgrade relaydock-service from public SsScripts packages.
-#   curl -fsSL https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock/install-service.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/SsCat999/SsScripts/main/relaydock/install-service.sh | sudo bash
 # Optional environment:
 #   RELAYDOCK_VERSION=v0.1.10
-#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/ShunziMe/SsScripts/main/packages/v0.1.10
+#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.10
 #   RELAYDOCK_PUBLIC_URL=https://panel.example.com
 #   RELAYDOCK_DB_DRIVER=sqlite|mysql
 #   RELAYDOCK_MYSQL_HOST=127.0.0.1
@@ -17,7 +17,7 @@
 #   RELAYDOCK_SKIP_START=1
 set -eu
 
-REPO="${RELAYDOCK_REPO:-ShunziMe/SsScripts}"
+REPO="${RELAYDOCK_REPO:-SsCat999/SsScripts}"
 VERSION="${RELAYDOCK_VERSION:-v0.1.10}"
 PREFIX="${RELAYDOCK_PREFIX:-/opt/relaydock}"
 BIN_DIR="${PREFIX}/bin"

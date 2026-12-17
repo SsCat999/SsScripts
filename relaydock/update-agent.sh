@@ -4,7 +4,7 @@
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "$0")" 2>/dev/null && pwd || true)"
-SCRIPT_BASE="${RELAYDOCK_SCRIPT_BASE:-https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock}"
+SCRIPT_BASE="${RELAYDOCK_SCRIPT_BASE:-https://raw.githubusercontent.com/SsCat999/SsScripts/main/relaydock}"
 
 run_installer() {
   if [ -n "${SCRIPT_DIR}" ] && [ -f "${SCRIPT_DIR}/agent.sh" ]; then

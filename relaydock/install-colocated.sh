@@ -12,7 +12,7 @@ export RELAYDOCK_COLOCATED=1
 
 SCRIPT_BASE="${RELAYDOCK_SCRIPT_BASE:-}"
 if [ -z "${SCRIPT_BASE}" ]; then
-  SCRIPT_BASE="https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock"
+  SCRIPT_BASE="https://raw.githubusercontent.com/SsCat999/SsScripts/main/relaydock"
 fi
 
 PUBLIC_URL="${1:-${RELAYDOCK_PUBLIC_URL:-}}"

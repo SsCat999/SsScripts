@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install or upgrade relaydock-agent from public SsScripts packages.
-#   curl -fsSL https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock/install-agent.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/SsCat999/SsScripts/main/relaydock/install-agent.sh | sudo bash
 # Required on first install:
 #   RELAYDOCK_AGENT_SERVER=https://panel.example.com
 #   RELAYDOCK_AGENT_NODE_ID=1
@@ -8,14 +8,14 @@
 # Optional:
 #   RELAYDOCK_COLOCATED=1              # same VPS as panel: local API + wait for relaydock.service
 #   RELAYDOCK_VERSION=v0.1.10
-#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/ShunziMe/SsScripts/main/packages/v0.1.10
+#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.10
 #   RELAYDOCK_AGENT_PROXY_MANAGED=true
 #   RELAYDOCK_AGENT_SINGBOX_BIN=/usr/local/bin/sing-box
 #   RELAYDOCK_AGENT_STATS_LISTEN=   # empty disables v2ray api stats
 #   RELAYDOCK_SKIP_START=1
 set -eu
 
-REPO="${RELAYDOCK_REPO:-ShunziMe/SsScripts}"
+REPO="${RELAYDOCK_REPO:-SsCat999/SsScripts}"
 VERSION="${RELAYDOCK_VERSION:-v0.1.10}"
 PREFIX="${RELAYDOCK_AGENT_PREFIX:-/opt/relaydock-agent}"
 BIN_DIR="${PREFIX}/bin"
