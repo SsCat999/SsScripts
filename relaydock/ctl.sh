@@ -270,6 +270,7 @@ cmd_install_agent() {
   server="${1:-}"
   node="${2:-}"
   token="${3:-}"
+  adapter="${4:-}"
   if [ -z "${server}" ] || [ -z "${node}" ] || [ -z "${token}" ]; then
     printf "面板地址 (同机填 local): "
     read -r server
@@ -277,8 +278,11 @@ cmd_install_agent() {
     read -r node
     printf "节点令牌: "
     read -r token
+    printf "适配器 sing-box/xray [sing-box]: "
+    read -r adapter
   fi
-  run_remote install-agent.sh "${server}" "${node}" "${token}"
+  adapter="${adapter:-sing-box}"
+  run_remote install-agent.sh "${server}" "${node}" "${token}" "${adapter}"
   install_self
 }
 

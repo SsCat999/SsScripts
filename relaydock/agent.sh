@@ -2,11 +2,12 @@
 # Install or upgrade relaydock-agent.
 #
 # Short form (recommended):
-#   curl -fsSL https://panel.example.com/install/agent.sh | sudo bash -s -- https://panel.example.com 1 'TOKEN'
+#   curl -fsSL https://panel.example.com/install/agent.sh | sudo bash -s -- https://panel.example.com 1 'TOKEN' sing-box
+#   curl -fsSL https://panel.example.com/install/agent.sh | sudo bash -s -- https://panel.example.com 1 'TOKEN' xray
 # Same VPS as panel:
-#   curl -fsSL https://panel.example.com/install/agent.sh | sudo bash -s -- local 1 'TOKEN'
+#   curl -fsSL https://panel.example.com/install/agent.sh | sudo bash -s -- local 1 'TOKEN' xray
 #
-# Also accepts env: SERVER / NODE / TOKEN (or RELAYDOCK_AGENT_*).
+# Also accepts env: SERVER / NODE / TOKEN / ADAPTER (or RELAYDOCK_AGENT_*).
 # Optional: RELAYDOCK_VERSION, RELAYDOCK_PACKAGE_BASE, RELAYDOCK_SKIP_START=1
 set -eu
 
@@ -27,7 +28,7 @@ COLOCATED="${RELAYDOCK_COLOCATED:-0}"
 SERVICE_LISTEN="${RELAYDOCK_LISTEN:-127.0.0.1:8080}"
 LOCAL_API_URL="http://${SERVICE_LISTEN}"
 
-# Short aliases + positional: bash -s -- <server|local> <node_id> <token>
+# Short aliases + positional: bash -s -- <server|local> <node_id> <token> [sing-box|xray]
 parse_args() {
   if [ -n "${SERVER:-}" ] && [ -z "${RELAYDOCK_AGENT_SERVER:-}" ]; then
     RELAYDOCK_AGENT_SERVER="${SERVER}"
@@ -38,13 +39,19 @@ parse_args() {
   if [ -n "${TOKEN:-}" ] && [ -z "${RELAYDOCK_AGENT_TOKEN:-}" ]; then
     RELAYDOCK_AGENT_TOKEN="${TOKEN}"
   fi
+  if [ -n "${ADAPTER:-}" ] && [ -z "${RELAYDOCK_AGENT_ADAPTER:-}" ]; then
+    RELAYDOCK_AGENT_ADAPTER="${ADAPTER}"
+  fi
   if [ "$#" -ge 3 ]; then
     RELAYDOCK_AGENT_SERVER="${1}"
     RELAYDOCK_AGENT_NODE_ID="${2}"
     RELAYDOCK_AGENT_TOKEN="${3}"
   elif [ "$#" -ge 1 ]; then
-    echo "Usage: bash -s -- <server|local> <node_id> <token>" >&2
+    echo "Usage: bash -s -- <server|local> <node_id> <token> [sing-box|xray]" >&2
     exit 1
+  fi
+  if [ "$#" -ge 4 ] && [ -n "${4}" ]; then
+    RELAYDOCK_AGENT_ADAPTER="${4}"
   fi
   case "${RELAYDOCK_AGENT_SERVER:-}" in
     local|LOCAL|colocated|COLOCATED|same|SAME)
@@ -56,14 +63,20 @@ parse_args() {
   if [ "${RELAYDOCK_COLOCATED:-0}" = "1" ]; then
     COLOCATED=1
   fi
-  # One-click defaults: managed proxy on, no v2ray stats API (stock sing-box safe).
+  case "$(printf '%s' "${RELAYDOCK_AGENT_ADAPTER:-sing-box}" | tr '[:upper:]' '[:lower:]')" in
+    xray|x-ray) RELAYDOCK_AGENT_ADAPTER="xray" ;;
+    *) RELAYDOCK_AGENT_ADAPTER="sing-box" ;;
+  esac
+  # One-click defaults: managed proxy on; empty stats listen is safer for stock builds.
   : "${RELAYDOCK_AGENT_PROXY_MANAGED:=true}"
   : "${RELAYDOCK_AGENT_SINGBOX_BIN:=sing-box}"
+  : "${RELAYDOCK_AGENT_XRAY_BIN:=xray}"
   if [ -z "${RELAYDOCK_AGENT_STATS_LISTEN+x}" ]; then
     RELAYDOCK_AGENT_STATS_LISTEN=""
   fi
   export RELAYDOCK_AGENT_SERVER RELAYDOCK_AGENT_NODE_ID RELAYDOCK_AGENT_TOKEN
-  export RELAYDOCK_AGENT_PROXY_MANAGED RELAYDOCK_AGENT_SINGBOX_BIN RELAYDOCK_AGENT_STATS_LISTEN
+  export RELAYDOCK_AGENT_ADAPTER RELAYDOCK_AGENT_PROXY_MANAGED
+  export RELAYDOCK_AGENT_SINGBOX_BIN RELAYDOCK_AGENT_XRAY_BIN RELAYDOCK_AGENT_STATS_LISTEN
   export RELAYDOCK_COLOCATED COLOCATED
 }
 
@@ -200,13 +213,14 @@ write_env_if_missing() {
     echo "RELAYDOCK_AGENT_TOKEN=${AGENT_TOKEN}"
     echo "RELAYDOCK_AGENT_DATA_DIR=${DATA_DIR}"
     echo "RELAYDOCK_AGENT_PROXY_MANAGED=${RELAYDOCK_AGENT_PROXY_MANAGED:-true}"
+    echo "RELAYDOCK_AGENT_ADAPTER=${RELAYDOCK_AGENT_ADAPTER:-sing-box}"
     echo "RELAYDOCK_AGENT_SINGBOX_BIN=${RELAYDOCK_AGENT_SINGBOX_BIN:-sing-box}"
     echo "RELAYDOCK_AGENT_XRAY_BIN=${RELAYDOCK_AGENT_XRAY_BIN:-xray}"
     echo "RELAYDOCK_AGENT_STATS_LISTEN=${RELAYDOCK_AGENT_STATS_LISTEN-}"
   } > "${ENV_FILE}"
   chmod 0600 "${ENV_FILE}"
   chown root:root "${ENV_FILE}"
-  echo "Wrote ${ENV_FILE}"
+  echo "Wrote ${ENV_FILE} (adapter=${RELAYDOCK_AGENT_ADAPTER:-sing-box})"
 }
 
 install_binary() {
@@ -302,7 +316,18 @@ start_service() {
   echo "日常管理: sudo relaydock"
 }
 
-ensure_singbox() {
+resolve_adapter() {
+  adapter="${RELAYDOCK_AGENT_ADAPTER:-}"
+  if [ -z "${adapter}" ] && [ -f "${ENV_FILE}" ]; then
+    adapter="$(awk -F= '/^RELAYDOCK_AGENT_ADAPTER=/{print $2; exit}' "${ENV_FILE}" || true)"
+  fi
+  case "$(printf '%s' "${adapter:-sing-box}" | tr '[:upper:]' '[:lower:]')" in
+    xray|x-ray) printf 'xray\n' ;;
+    *) printf 'sing-box\n' ;;
+  esac
+}
+
+ensure_proxy_binary() {
   managed="${RELAYDOCK_AGENT_PROXY_MANAGED:-}"
   if [ -z "${managed}" ] && [ -f "${ENV_FILE}" ]; then
     managed="$(awk -F= '/^RELAYDOCK_AGENT_PROXY_MANAGED=/{print $2; exit}' "${ENV_FILE}" || true)"
@@ -311,11 +336,18 @@ ensure_singbox() {
     true|TRUE|1|yes|YES) ;;
     *) return 0 ;;
   esac
-  bin="${RELAYDOCK_AGENT_SINGBOX_BIN:-sing-box}"
-  if command -v "${bin}" >/dev/null 2>&1; then
-    return 0
+
+  adapter="$(resolve_adapter)"
+  if [ "${adapter}" = "xray" ]; then
+    ensure_xray
+  else
+    ensure_singbox
   fi
-  if [ -x "${bin}" ]; then
+}
+
+ensure_singbox() {
+  bin="${RELAYDOCK_AGENT_SINGBOX_BIN:-sing-box}"
+  if command -v "${bin}" >/dev/null 2>&1 || [ -x "${bin}" ]; then
     return 0
   fi
   echo "sing-box not found; installing official release to /usr/local/bin/sing-box"
@@ -346,6 +378,57 @@ ensure_singbox() {
   echo "Installed $(/usr/local/bin/sing-box version | head -n1)"
 }
 
+ensure_xray() {
+  bin="${RELAYDOCK_AGENT_XRAY_BIN:-xray}"
+  if command -v "${bin}" >/dev/null 2>&1 || [ -x "${bin}" ]; then
+    return 0
+  fi
+  echo "xray not found; installing official release to /usr/local/bin/xray"
+  case "${ARCH}" in
+    amd64) xray_asset="Xray-linux-64.zip" ;;
+    arm64) xray_asset="Xray-linux-arm64-v8a.zip" ;;
+    *)
+      echo "Cannot auto-install xray for arch ${ARCH}" >&2
+      exit 1
+      ;;
+  esac
+  ver="$(curl -fsSL https://api.github.com/repos/XTLS/Xray-core/releases/latest | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+  if [ -z "${ver}" ]; then
+    echo "Unable to resolve latest Xray version" >&2
+    exit 1
+  fi
+  archive="/tmp/${xray_asset}"
+  extract_dir="/tmp/xray-extract-$$"
+  mkdir -p "${extract_dir}"
+  download "https://github.com/XTLS/Xray-core/releases/download/${ver}/${xray_asset}" "${archive}"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -o "${archive}" -d "${extract_dir}" >/dev/null
+  else
+    echo "unzip is required to install Xray. Install unzip and rerun." >&2
+    exit 1
+  fi
+  if [ ! -x "${extract_dir}/xray" ]; then
+    echo "Xray binary missing from release archive" >&2
+    exit 1
+  fi
+  install -m 0755 "${extract_dir}/xray" /usr/local/bin/xray
+  rm -rf "${extract_dir}" "${archive}"
+  if [ -f "${ENV_FILE}" ]; then
+    if grep -q '^RELAYDOCK_AGENT_XRAY_BIN=' "${ENV_FILE}"; then
+      sed -i 's|^RELAYDOCK_AGENT_XRAY_BIN=.*|RELAYDOCK_AGENT_XRAY_BIN=/usr/local/bin/xray|' "${ENV_FILE}"
+    else
+      echo 'RELAYDOCK_AGENT_XRAY_BIN=/usr/local/bin/xray' >> "${ENV_FILE}"
+    fi
+    if grep -q '^RELAYDOCK_AGENT_ADAPTER=' "${ENV_FILE}"; then
+      sed -i 's|^RELAYDOCK_AGENT_ADAPTER=.*|RELAYDOCK_AGENT_ADAPTER=xray|' "${ENV_FILE}"
+    else
+      echo 'RELAYDOCK_AGENT_ADAPTER=xray' >> "${ENV_FILE}"
+    fi
+  fi
+  RELAYDOCK_AGENT_XRAY_BIN=/usr/local/bin/xray
+  echo "Installed $(/usr/local/bin/xray version | head -n1)"
+}
+
 main() {
   parse_args "$@"
   need_root
@@ -354,11 +437,11 @@ main() {
   ensure_dirs
   write_env_if_missing
   write_unit
-  ensure_singbox
+  ensure_proxy_binary
   install_binary
   install_ctl
   start_service
-  echo "Done. Check node status in the admin console."
+  echo "Done. Adapter=$(resolve_adapter). Check node status in the admin console."
 }
 
 main "$@"
