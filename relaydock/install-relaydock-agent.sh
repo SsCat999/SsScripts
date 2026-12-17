@@ -1,0 +1,302 @@
+#!/bin/sh
+# Install or upgrade relaydock-agent from public SsScripts packages.
+#   curl -fsSL https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock/install-agent.sh | sudo bash
+# Required on first install:
+#   RELAYDOCK_AGENT_SERVER=https://panel.example.com
+#   RELAYDOCK_AGENT_NODE_ID=1
+#   RELAYDOCK_AGENT_TOKEN=...
+# Optional:
+#   RELAYDOCK_COLOCATED=1              # same VPS as panel: local API + wait for relaydock.service
+#   RELAYDOCK_VERSION=v0.1.10
+#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/ShunziMe/SsScripts/main/packages/v0.1.10
+#   RELAYDOCK_AGENT_PROXY_MANAGED=true
+#   RELAYDOCK_AGENT_SINGBOX_BIN=/usr/local/bin/sing-box
+#   RELAYDOCK_AGENT_STATS_LISTEN=   # empty disables v2ray api stats
+#   RELAYDOCK_SKIP_START=1
+set -eu
+
+REPO="${RELAYDOCK_REPO:-ShunziMe/SsScripts}"
+VERSION="${RELAYDOCK_VERSION:-v0.1.10}"
+PREFIX="${RELAYDOCK_AGENT_PREFIX:-/opt/relaydock-agent}"
+BIN_DIR="${PREFIX}/bin"
+DATA_DIR="${PREFIX}/data"
+RELEASES_DIR="${PREFIX}/releases"
+ENV_DIR="${RELAYDOCK_ENV_DIR:-/etc/relaydock}"
+ENV_FILE="${ENV_DIR}/agent.env"
+UNIT_FILE="/etc/systemd/system/relaydock-agent.service"
+SERVICE_USER="${RELAYDOCK_SERVICE_USER:-relaydock}"
+BINARY_NAME="relaydock-agent"
+PACKAGE_BASE="${RELAYDOCK_PACKAGE_BASE:-https://raw.githubusercontent.com/${REPO}/main/packages/${VERSION}}"
+GITHUB_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+COLOCATED="${RELAYDOCK_COLOCATED:-0}"
+SERVICE_LISTEN="${RELAYDOCK_LISTEN:-127.0.0.1:8080}"
+LOCAL_API_URL="http://${SERVICE_LISTEN}"
+
+need_root() {
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "Run this installer as root (sudo)." >&2
+    exit 1
+  fi
+}
+
+detect_arch() {
+  case "$(uname -s)" in
+    Linux) OS="linux" ;;
+    *)
+      echo "This installer only supports Linux." >&2
+      exit 1
+      ;;
+  esac
+  case "$(uname -m)" in
+    x86_64|amd64) ARCH="amd64" ;;
+    aarch64|arm64) ARCH="arm64" ;;
+    *)
+      echo "Unsupported CPU architecture: $(uname -m)" >&2
+      exit 1
+      ;;
+  esac
+}
+
+download() {
+  source_url="$1"
+  target_file="$2"
+  if command -v curl >/dev/null 2>&1; then
+    if [ -n "${GITHUB_TOKEN}" ]; then
+      curl -fsSL --retry 3 --connect-timeout 15 \
+        -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+        -H "Accept: application/octet-stream" \
+        "${source_url}" -o "${target_file}"
+    else
+      curl -fsSL --retry 3 --connect-timeout 15 "${source_url}" -o "${target_file}"
+    fi
+  elif command -v wget >/dev/null 2>&1; then
+    if [ -n "${GITHUB_TOKEN}" ]; then
+      wget -q --timeout=15 --tries=3 \
+        --header="Authorization: Bearer ${GITHUB_TOKEN}" \
+        --header="Accept: application/octet-stream" \
+        -O "${target_file}" "${source_url}"
+    else
+      wget -q --timeout=15 --tries=3 -O "${target_file}" "${source_url}"
+    fi
+  else
+    echo "Install curl or wget first." >&2
+    return 1
+  fi
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{ print $1 }'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{ print $1 }'
+  else
+    echo ""
+  fi
+}
+
+ensure_user() {
+  if ! id "${SERVICE_USER}" >/dev/null 2>&1; then
+    useradd --system --home "${PREFIX}" --shell /usr/sbin/nologin "${SERVICE_USER}" \
+      || useradd --system --home "${PREFIX}" --shell /sbin/nologin "${SERVICE_USER}"
+  fi
+}
+
+ensure_dirs() {
+  mkdir -p "${BIN_DIR}" "${DATA_DIR}" "${RELEASES_DIR}" "${ENV_DIR}"
+  chown -R "${SERVICE_USER}:${SERVICE_USER}" "${PREFIX}"
+  chmod 0750 "${DATA_DIR}"
+  chmod 0755 "${BIN_DIR}" "${RELEASES_DIR}"
+  chmod 0750 "${ENV_DIR}"
+}
+
+write_unit() {
+  after_deps="network-online.target"
+  wants_deps="network-online.target"
+  if [ "${COLOCATED}" = "1" ]; then
+    after_deps="network-online.target relaydock.service"
+    wants_deps="network-online.target relaydock.service"
+  fi
+  cat > "${UNIT_FILE}" <<EOF
+[Unit]
+Description=RelayDock Agent
+Documentation=https://github.com/${REPO}
+After=${after_deps}
+Wants=${wants_deps}
+
+[Service]
+Type=simple
+User=${SERVICE_USER}
+Group=${SERVICE_USER}
+WorkingDirectory=${PREFIX}
+EnvironmentFile=${ENV_FILE}
+ExecStart=${BIN_DIR}/${BINARY_NAME}
+Restart=always
+RestartSec=5s
+TimeoutStopSec=15s
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+write_env_if_missing() {
+  if [ -f "${ENV_FILE}" ]; then
+    echo "Keeping existing ${ENV_FILE}"
+    return 0
+  fi
+  AGENT_SERVER="${RELAYDOCK_AGENT_SERVER:-}"
+  if [ -z "${AGENT_SERVER}" ] && [ "${COLOCATED}" = "1" ]; then
+    AGENT_SERVER="${LOCAL_API_URL}"
+    echo "Colocated mode: RELAYDOCK_AGENT_SERVER defaulting to ${AGENT_SERVER}"
+  fi
+  AGENT_NODE_ID="${RELAYDOCK_AGENT_NODE_ID:-}"
+  AGENT_TOKEN="${RELAYDOCK_AGENT_TOKEN:-}"
+  if [ -z "${AGENT_SERVER}" ] || [ -z "${AGENT_NODE_ID}" ] || [ -z "${AGENT_TOKEN}" ]; then
+    echo "First install requires RELAYDOCK_AGENT_SERVER (or RELAYDOCK_COLOCATED=1), RELAYDOCK_AGENT_NODE_ID and RELAYDOCK_AGENT_TOKEN." >&2
+    exit 1
+  fi
+  if [ "${COLOCATED}" = "1" ]; then
+    PROXY_MANAGED_DEFAULT=true
+    # Same-host installs often use a stock sing-box without with_v2ray_api.
+    STATS_DEFAULT=""
+  else
+    PROXY_MANAGED_DEFAULT=false
+    STATS_DEFAULT="127.0.0.1:10085"
+  fi
+  umask 077
+  {
+    echo "RELAYDOCK_AGENT_SERVER=${AGENT_SERVER}"
+    echo "RELAYDOCK_AGENT_NODE_ID=${AGENT_NODE_ID}"
+    echo "RELAYDOCK_AGENT_TOKEN=${AGENT_TOKEN}"
+    echo "RELAYDOCK_AGENT_DATA_DIR=${DATA_DIR}"
+    echo "RELAYDOCK_AGENT_PROXY_MANAGED=${RELAYDOCK_AGENT_PROXY_MANAGED:-${PROXY_MANAGED_DEFAULT}}"
+    echo "RELAYDOCK_AGENT_SINGBOX_BIN=${RELAYDOCK_AGENT_SINGBOX_BIN:-sing-box}"
+    echo "RELAYDOCK_AGENT_XRAY_BIN=${RELAYDOCK_AGENT_XRAY_BIN:-xray}"
+    echo "RELAYDOCK_AGENT_STATS_LISTEN=${RELAYDOCK_AGENT_STATS_LISTEN-${STATS_DEFAULT}}"
+  } > "${ENV_FILE}"
+  chmod 0600 "${ENV_FILE}"
+  chown root:root "${ENV_FILE}"
+  echo "Wrote ${ENV_FILE}"
+}
+
+install_binary() {
+  ASSET="${BINARY_NAME}-${OS}-${ARCH}"
+  DOWNLOAD_URL="${PACKAGE_BASE}/${ASSET}"
+
+  TMP_FILE="$(mktemp "${TMPDIR:-/tmp}/relaydock-agent.XXXXXX")"
+  CHECKSUM_FILE="${TMP_FILE}.sha256"
+  trap 'rm -f "${TMP_FILE}" "${CHECKSUM_FILE}"' EXIT INT TERM
+
+  echo "Downloading ${DOWNLOAD_URL}"
+  if ! download "${DOWNLOAD_URL}" "${TMP_FILE}"; then
+    echo "Unable to download ${DOWNLOAD_URL}" >&2
+    echo "Put ${ASSET} into ${REPO}/packages/${VERSION}/ and push, or set RELAYDOCK_PACKAGE_BASE." >&2
+    exit 1
+  fi
+
+  if download "${DOWNLOAD_URL}.sha256" "${CHECKSUM_FILE}"; then
+    EXPECTED_HASH="$(awk 'NR == 1 { print $1 }' "${CHECKSUM_FILE}")"
+    ACTUAL_HASH="$(sha256_of "${TMP_FILE}")"
+    if [ -n "${EXPECTED_HASH}" ] && [ -n "${ACTUAL_HASH}" ] &&
+      [ "${EXPECTED_HASH}" != "${ACTUAL_HASH}" ]; then
+      echo "Checksum verification failed for ${ASSET}" >&2
+      exit 1
+    fi
+  else
+    echo "Checksum file was not available; continuing without verification." >&2
+  fi
+
+  TARGET="${BIN_DIR}/${BINARY_NAME}"
+  if [ -x "${TARGET}" ]; then
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    cp -a "${TARGET}" "${RELEASES_DIR}/${BINARY_NAME}-${stamp}"
+  fi
+  install -m 0755 "${TMP_FILE}" "${TARGET}.next"
+  mv "${TARGET}.next" "${TARGET}"
+  chown root:root "${TARGET}"
+  echo "Installed ${TARGET}"
+}
+
+start_service() {
+  if ! command -v systemctl >/dev/null 2>&1; then
+    echo "systemd not found; start the agent manually." >&2
+    return 0
+  fi
+  systemctl daemon-reload
+  systemctl enable relaydock-agent >/dev/null
+  if [ "${RELAYDOCK_SKIP_START:-0}" = "1" ]; then
+    echo "Skipped start (RELAYDOCK_SKIP_START=1)."
+    return 0
+  fi
+  systemctl restart relaydock-agent
+  sleep 1
+  if systemctl is-active --quiet relaydock-agent; then
+    echo "Agent is active."
+  else
+    echo "Agent failed to start. Recent logs:" >&2
+    journalctl -u relaydock-agent -n 40 --no-pager >&2 || true
+    exit 1
+  fi
+}
+
+ensure_singbox() {
+  managed="${RELAYDOCK_AGENT_PROXY_MANAGED:-}"
+  if [ -z "${managed}" ] && [ -f "${ENV_FILE}" ]; then
+    managed="$(awk -F= '/^RELAYDOCK_AGENT_PROXY_MANAGED=/{print $2; exit}' "${ENV_FILE}" || true)"
+  fi
+  case "${managed}" in
+    true|TRUE|1|yes|YES) ;;
+    *) return 0 ;;
+  esac
+  bin="${RELAYDOCK_AGENT_SINGBOX_BIN:-sing-box}"
+  if command -v "${bin}" >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ -x "${bin}" ]; then
+    return 0
+  fi
+  echo "sing-box not found; installing official release to /usr/local/bin/sing-box"
+  case "${ARCH}" in
+    amd64|arm64) ;;
+    *)
+      echo "Cannot auto-install sing-box for arch ${ARCH}" >&2
+      exit 1
+      ;;
+  esac
+  ver="$(curl -fsSL https://api.github.com/repos/SagerNet/sing-box/releases/latest | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+  if [ -z "${ver}" ]; then
+    echo "Unable to resolve latest sing-box version" >&2
+    exit 1
+  fi
+  archive="/tmp/sing-box-${ver#v}-linux-${ARCH}.tar.gz"
+  download "https://github.com/SagerNet/sing-box/releases/download/${ver}/sing-box-${ver#v}-linux-${ARCH}.tar.gz" "${archive}"
+  tar -xzf "${archive}" -C /tmp
+  install -m 0755 /tmp/sing-box-*/sing-box /usr/local/bin/sing-box
+  if [ -f "${ENV_FILE}" ]; then
+    if grep -q '^RELAYDOCK_AGENT_SINGBOX_BIN=' "${ENV_FILE}"; then
+      sed -i 's|^RELAYDOCK_AGENT_SINGBOX_BIN=.*|RELAYDOCK_AGENT_SINGBOX_BIN=/usr/local/bin/sing-box|' "${ENV_FILE}"
+    else
+      echo 'RELAYDOCK_AGENT_SINGBOX_BIN=/usr/local/bin/sing-box' >> "${ENV_FILE}"
+    fi
+  fi
+  RELAYDOCK_AGENT_SINGBOX_BIN=/usr/local/bin/sing-box
+  echo "Installed $(/usr/local/bin/sing-box version | head -n1)"
+}
+
+main() {
+  need_root
+  detect_arch
+  ensure_user
+  ensure_dirs
+  write_env_if_missing
+  write_unit
+  ensure_singbox
+  install_binary
+  start_service
+  echo "Done. Check node status in the admin console."
+}
+
+main "$@"
