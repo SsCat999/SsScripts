@@ -80,6 +80,6 @@ EOF
 fi
 
 echo "==> [2/2] Installing RelayDock Agent on the same VPS"
-run_script install-agent.sh agent.sh local "${RELAYDOCK_AGENT_NODE_ID}" "${RELAYDOCK_AGENT_TOKEN}"
+run_script install-agent.sh agent.sh local "${RELAYDOCK_AGENT_NODE_ID}" "${RELAYDOCK_AGENT_TOKEN}" "${RELAYDOCK_AGENT_ADAPTER:-sing-box}"
 
 echo "Colocated install done. Check: systemctl status relaydock relaydock-agent --no-pager"

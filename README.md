@@ -6,7 +6,7 @@
 
 ```text
 relaydock/          # 安装脚本
-packages/v0.1.12/   # 把预编译二进制放这里（你自行放入）
+packages/v0.1.11/   # 把预编译二进制放这里（你自行放入）
 ```
 
 程序包命名示例：`relaydock-service-linux-amd64`、`relaydock-agent-linux-amd64`（以及 arm64 / `.sha256`）。
@@ -110,10 +110,10 @@ curl -fsSL https://raw.githubusercontent.com/SsCat999/SsScripts/main/relaydock/i
 
 ## 版本
 
-默认从 `packages/v0.1.12/` 下载：
+默认从 `packages/v0.1.11/` 下载：
 
 ```bash
-RELAYDOCK_VERSION=v0.1.12
+RELAYDOCK_VERSION=v0.1.11
 # 或
-RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.12
+RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.11
 ```
