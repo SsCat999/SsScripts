@@ -266,7 +266,16 @@ install_ctl() {
     rm -f "${tmp}"
   fi
   if [ -x /usr/local/bin/relaydock ]; then
-    echo "管理命令: relaydock  （菜单 / 启停 / 更新 / 卸载）"
+    ln -sfn /usr/local/bin/relaydock /usr/bin/relaydock
+    if [ -d /etc/profile.d ]; then
+      cat > /etc/profile.d/relaydock.sh <<'EOF'
+# RelayDock management CLI
+export PATH="/usr/local/bin:/usr/bin:${PATH}"
+EOF
+      chmod 0644 /etc/profile.d/relaydock.sh
+    fi
+    echo "管理命令: /usr/bin/relaydock"
+    echo "当前终端如找不到命令，先执行: source /etc/profile.d/relaydock.sh; hash -r"
   fi
 }
 

@@ -2,9 +2,11 @@
 # RelayDock one-click control menu.
 # First use / reinstall menu:
 #   curl -fsSL https://raw.githubusercontent.com/SsCat999/SsScripts/main/relaydock/relaydock.sh | sudo bash
-# After install, use local command:
-#   relaydock
-#   relaydock status|start|stop|restart|update|uninstall|log
+# After install, reload PATH then use:
+#   source /etc/profile.d/relaydock.sh; hash -r; sudo relaydock
+#   sudo relaydock status|start|stop|restart|update|uninstall|log
+#
+# script-rev: 2026-12-17-envpath
 set -eu
 
 SCRIPT_BASE="${RELAYDOCK_SCRIPT_BASE:-https://raw.githubusercontent.com/SsCat999/SsScripts/main/relaydock}"
@@ -55,25 +57,33 @@ install_self() {
   fi
   install -m 0755 "${tmp}" "${CTL_PATH}"
   rm -f "${tmp}"
-  # Ensure PATH finds it (some distros don't include /usr/local/bin for root).
-  if [ -d /usr/bin ] && [ ! -e /usr/bin/relaydock ]; then
-    ln -sf "${CTL_PATH}" /usr/bin/relaydock
+  # Prefer /usr/bin so current shells find it without reloading PATH.
+  ln -sfn "${CTL_PATH}" /usr/bin/relaydock
+  # Persist PATH for login shells that omit /usr/local/bin.
+  if [ -d /etc/profile.d ]; then
+    cat > /etc/profile.d/relaydock.sh <<'EOF'
+# RelayDock management CLI
+export PATH="/usr/local/bin:/usr/bin:${PATH}"
+EOF
+    chmod 0644 /etc/profile.d/relaydock.sh
   fi
   hash -r 2>/dev/null || true
-  echo "已安装管理命令: ${CTL_PATH}"
-  echo "之后执行: sudo relaydock"
+  echo "已安装管理命令: ${CTL_PATH} 以及 /usr/bin/relaydock"
+  echo "当前终端请执行下面两行后再用（或重新 SSH 登录）："
+  echo "  source /etc/profile.d/relaydock.sh 2>/dev/null || true"
+  echo "  hash -r"
+  echo "  sudo relaydock"
 }
 
 ensure_local_command() {
   # curl|bash 第一次进入菜单时，先落到本机命令，避免退出后找不到 relaydock。
   if [ "$(id -u)" -ne 0 ]; then
     echo "请使用: curl -fsSL ${SCRIPT_BASE}/relaydock.sh | sudo bash" >&2
-    echo "安装后执行: sudo relaydock" >&2
+    echo "安装后执行: source /etc/profile.d/relaydock.sh; hash -r; sudo relaydock" >&2
     return 0
   fi
-  if [ ! -x "${CTL_PATH}" ] || ! grep -q 'RelayDock one-click control' "${CTL_PATH}" 2>/dev/null; then
-    install_self
-  fi
+  # Always refresh local command on menu entry so curl|bash picks up latest script.
+  install_self
 }
 
 unit_action() {
