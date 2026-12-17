@@ -39,8 +39,9 @@ install_self() {
   need_root
   tmp="$(mktemp)"
   self_ok=0
+  # Prefer copying this file when launched from a real path (not curl|bash).
   case "${0:-}" in
-    *ctl.sh|*relaydock.sh)
+    *ctl.sh|*relaydock.sh|"${CTL_PATH}")
       if [ -f "$0" ] && grep -q 'RelayDock one-click control' "$0" 2>/dev/null; then
         cp -f "$0" "${tmp}"
         self_ok=1
@@ -54,8 +55,25 @@ install_self() {
   fi
   install -m 0755 "${tmp}" "${CTL_PATH}"
   rm -f "${tmp}"
+  # Ensure PATH finds it (some distros don't include /usr/local/bin for root).
+  if [ -d /usr/bin ] && [ ! -e /usr/bin/relaydock ]; then
+    ln -sf "${CTL_PATH}" /usr/bin/relaydock
+  fi
+  hash -r 2>/dev/null || true
   echo "已安装管理命令: ${CTL_PATH}"
-  echo "之后直接运行: relaydock"
+  echo "之后执行: sudo relaydock"
+}
+
+ensure_local_command() {
+  # curl|bash 第一次进入菜单时，先落到本机命令，避免退出后找不到 relaydock。
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "请使用: curl -fsSL ${SCRIPT_BASE}/relaydock.sh | sudo bash" >&2
+    echo "安装后执行: sudo relaydock" >&2
+    return 0
+  fi
+  if [ ! -x "${CTL_PATH}" ] || ! grep -q 'RelayDock one-click control' "${CTL_PATH}" 2>/dev/null; then
+    install_self
+  fi
 }
 
 unit_action() {
@@ -337,7 +355,10 @@ main() {
     shift
   fi
   case "${cmd}" in
-    menu|"") show_menu ;;
+    menu|"")
+      ensure_local_command
+      show_menu
+      ;;
     install-panel|panel) cmd_install_panel "$@" ;;
     install-agent|agent) cmd_install_agent "$@" ;;
     update) cmd_update "$@" ;;
@@ -356,6 +377,4 @@ main() {
   esac
 }
 
-# When piped from curl the first time, open menu and try to install ctl itself at end of installs.
-# Also support: curl ... | sudo bash -s -- install-ctl
 main "$@"
