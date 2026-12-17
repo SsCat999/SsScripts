@@ -68,7 +68,10 @@ sudo relaydock uninstall
 ## 短命令（不进菜单时）
 
 ```bash
-# 面板
+# 面板（交互：域名/IP、监听、SQLite/MySQL、管理员）
+curl -fsSL https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock/install-service.sh | sudo bash
+
+# 预填公网地址，其余仍问答
 curl -fsSL https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock/install-service.sh \
   | sudo bash -s -- https://panel.example.com
 
@@ -87,7 +90,7 @@ curl -fsSL https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock/u
 
 面板升级后也可用本机托管全路径，例如：`https://你的面板域名/install/agent.sh`。
 
-管理员密码可省略（自动生成，看 `journalctl -u relaydock`）；MySQL 等高级项仍可用环境变量。
+自动化安装加 `RELAYDOCK_NONINTERACTIVE=1` 并预置环境变量。
 
 ---
 

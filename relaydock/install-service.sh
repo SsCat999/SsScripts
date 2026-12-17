@@ -1,14 +1,12 @@
 #!/bin/sh
 # Install or upgrade relaydock-service.
 #
-# Short form (recommended):
-#   curl -fsSL https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock/install-service.sh \
-#     | sudo bash -s -- https://panel.example.com
-# Optional 2nd arg = admin password (otherwise auto-generated):
-#   ... | sudo bash -s -- https://panel.example.com 'MyStrongPass'
+# Interactive (asks domain/IP, listen, DB, admin) — default for first install:
+#   curl -fsSL https://raw.githubusercontent.com/ShunziMe/SsScripts/main/relaydock/install-service.sh | sudo bash
 #
-# Also accepts env: URL / PASS (or RELAYDOCK_PUBLIC_URL / RELAYDOCK_ADMIN_PASSWORD).
-# MySQL: set RELAYDOCK_DB_DRIVER=mysql and RELAYDOCK_MYSQL_PASSWORD=...
+# Non-interactive:
+#   curl -fsSL .../install-service.sh | sudo env RELAYDOCK_NONINTERACTIVE=1 bash -s -- https://panel.example.com
+#   # or pre-set RELAYDOCK_PUBLIC_URL / RELAYDOCK_DB_DRIVER / ...
 set -eu
 
 REPO="${RELAYDOCK_REPO:-ShunziMe/SsScripts}"
@@ -26,6 +24,33 @@ BINARY_NAME="relaydock-service"
 PACKAGE_BASE="${RELAYDOCK_PACKAGE_BASE:-https://raw.githubusercontent.com/${REPO}/main/packages/${VERSION}}"
 GITHUB_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
 
+prompt() {
+  # prompt "问题" "默认值" → sets REPLY; works under curl|bash via /dev/tty
+  _p="$1"
+  _d="${2:-}"
+  if [ -n "${_d}" ]; then
+    _msg="${_p} [${_d}]: "
+  else
+    _msg="${_p}: "
+  fi
+  if [ -r /dev/tty ]; then
+    printf "%s" "${_msg}" > /dev/tty
+    IFS= read -r REPLY < /dev/tty || REPLY=""
+  elif [ -t 0 ]; then
+    printf "%s" "${_msg}"
+    IFS= read -r REPLY || REPLY=""
+  else
+    REPLY=""
+  fi
+  if [ -z "${REPLY}" ]; then
+    REPLY="${_d}"
+  fi
+}
+
+can_prompt() {
+  [ -r /dev/tty ] || [ -t 0 ]
+}
+
 # Short aliases + positional: bash -s -- <public_url> [admin_password]
 parse_args() {
   if [ -n "${URL:-}" ] && [ -z "${RELAYDOCK_PUBLIC_URL:-}" ]; then
@@ -40,8 +65,127 @@ parse_args() {
   if [ "$#" -ge 2 ]; then
     RELAYDOCK_ADMIN_PASSWORD="${2}"
   fi
-  : "${RELAYDOCK_DB_DRIVER:=sqlite}"
-  export RELAYDOCK_PUBLIC_URL RELAYDOCK_ADMIN_PASSWORD RELAYDOCK_DB_DRIVER
+  export RELAYDOCK_PUBLIC_URL RELAYDOCK_ADMIN_PASSWORD
+}
+
+configure_interactive() {
+  # Only for first install; upgrades keep existing env.
+  if [ -f "${ENV_FILE}" ]; then
+    return 0
+  fi
+  if [ "${RELAYDOCK_NONINTERACTIVE:-0}" = "1" ]; then
+    : "${RELAYDOCK_PUBLIC_URL:=https://panel.example.com}"
+    : "${RELAYDOCK_DB_DRIVER:=sqlite}"
+    : "${RELAYDOCK_LISTEN:=127.0.0.1:8080}"
+    export RELAYDOCK_PUBLIC_URL RELAYDOCK_DB_DRIVER RELAYDOCK_LISTEN
+    return 0
+  fi
+  if ! can_prompt; then
+    echo "无法交互输入（无 /dev/tty）。请用参数/环境变量，或设置 RELAYDOCK_NONINTERACTIVE=1。" >&2
+    echo "示例: sudo bash -s -- https://panel.example.com" >&2
+    exit 1
+  fi
+
+  echo
+  echo "======== RelayDock 面板安装配置 ========"
+
+  if [ -z "${RELAYDOCK_PUBLIC_URL:-}" ]; then
+    prompt "访问方式  1)域名  2)公网IP" "1"
+    _mode="${REPLY}"
+    prompt "是否使用 HTTPS  1)是  2)否" "1"
+    _https="${REPLY}"
+    case "${_https}" in
+      2|n|N|no|NO) _scheme="http" ;;
+      *) _scheme="https" ;;
+    esac
+    case "${_mode}" in
+      2|ip|IP)
+        prompt "公网 IP" ""
+        _host="${REPLY}"
+        ;;
+      *)
+        prompt "域名（不要带 http/https）" "panel.example.com"
+        _host="${REPLY}"
+        ;;
+    esac
+    # strip accidental scheme/path
+    _host="$(printf '%s' "${_host}" | sed -e 's|^https\?://||' -e 's|/.*||')"
+    RELAYDOCK_PUBLIC_URL="${_scheme}://${_host}"
+  else
+    echo "公网访问地址: ${RELAYDOCK_PUBLIC_URL}"
+  fi
+
+  if [ -z "${RELAYDOCK_LISTEN:-}" ]; then
+    echo
+    echo "本机监听（面板进程绑定地址）"
+    echo "  1) 127.0.0.1:8080  — 推荐，前面用 Nginx/Caddy 反代"
+    echo "  2) 0.0.0.0:自定义端口 — 直接对外（需自行放行防火墙）"
+    prompt "请选择" "1"
+    case "${REPLY}" in
+      2)
+        prompt "监听端口" "8080"
+        RELAYDOCK_LISTEN="0.0.0.0:${REPLY}"
+        ;;
+      *)
+        RELAYDOCK_LISTEN="127.0.0.1:8080"
+        ;;
+    esac
+  fi
+
+  if [ -z "${RELAYDOCK_DB_DRIVER:-}" ]; then
+    echo
+    echo "数据库"
+    echo "  1) SQLite — 默认，单机够用"
+    echo "  2) MySQL  — 生产/宝塔推荐（请先建好库）"
+    prompt "请选择" "1"
+    case "${REPLY}" in
+      2|mysql|MYSQL)
+        RELAYDOCK_DB_DRIVER="mysql"
+        prompt "MySQL 主机" "${RELAYDOCK_MYSQL_HOST:-127.0.0.1}"
+        RELAYDOCK_MYSQL_HOST="${REPLY}"
+        prompt "MySQL 端口" "${RELAYDOCK_MYSQL_PORT:-3306}"
+        RELAYDOCK_MYSQL_PORT="${REPLY}"
+        prompt "MySQL 用户" "${RELAYDOCK_MYSQL_USER:-relaydock}"
+        RELAYDOCK_MYSQL_USER="${REPLY}"
+        prompt "MySQL 密码" "${RELAYDOCK_MYSQL_PASSWORD:-}"
+        RELAYDOCK_MYSQL_PASSWORD="${REPLY}"
+        prompt "MySQL 库名" "${RELAYDOCK_MYSQL_DATABASE:-relaydock}"
+        RELAYDOCK_MYSQL_DATABASE="${REPLY}"
+        if [ -z "${RELAYDOCK_MYSQL_PASSWORD}" ]; then
+          echo "MySQL 密码不能为空。" >&2
+          exit 1
+        fi
+        ;;
+      *)
+        RELAYDOCK_DB_DRIVER="sqlite"
+        ;;
+    esac
+  fi
+
+  if [ -z "${RELAYDOCK_ADMIN_USERNAME:-}" ]; then
+    prompt "管理员用户名" "admin"
+    RELAYDOCK_ADMIN_USERNAME="${REPLY}"
+  fi
+  if [ -z "${RELAYDOCK_ADMIN_PASSWORD:-}" ]; then
+    prompt "管理员密码（回车=自动生成）" ""
+    RELAYDOCK_ADMIN_PASSWORD="${REPLY}"
+  fi
+
+  echo "========================================"
+  echo "PUBLIC_URL=${RELAYDOCK_PUBLIC_URL}"
+  echo "LISTEN=${RELAYDOCK_LISTEN}"
+  echo "DB=${RELAYDOCK_DB_DRIVER}"
+  echo "ADMIN_USER=${RELAYDOCK_ADMIN_USERNAME}"
+  echo "========================================"
+  prompt "确认开始安装？(Y/n)" "Y"
+  case "${REPLY}" in
+    n|N|no|NO) echo "已取消"; exit 0 ;;
+  esac
+
+  export RELAYDOCK_PUBLIC_URL RELAYDOCK_LISTEN RELAYDOCK_DB_DRIVER
+  export RELAYDOCK_MYSQL_HOST RELAYDOCK_MYSQL_PORT RELAYDOCK_MYSQL_USER
+  export RELAYDOCK_MYSQL_PASSWORD RELAYDOCK_MYSQL_DATABASE
+  export RELAYDOCK_ADMIN_USERNAME RELAYDOCK_ADMIN_PASSWORD
 }
 
 need_root() {
@@ -172,6 +316,7 @@ write_env_if_missing() {
   fi
 
   PUBLIC_URL="${RELAYDOCK_PUBLIC_URL:-https://panel.example.com}"
+  LISTEN="${RELAYDOCK_LISTEN:-127.0.0.1:8080}"
   DB_DRIVER="${RELAYDOCK_DB_DRIVER:-sqlite}"
   ADMIN_USER="${RELAYDOCK_ADMIN_USERNAME:-admin}"
   ADMIN_PASSWORD="${RELAYDOCK_ADMIN_PASSWORD:-}"
@@ -182,6 +327,15 @@ write_env_if_missing() {
   MYSQL_PASSWORD="${RELAYDOCK_MYSQL_PASSWORD:-}"
   MYSQL_DATABASE="${RELAYDOCK_MYSQL_DATABASE:-relaydock}"
   MYSQL_TLS="${RELAYDOCK_MYSQL_TLS:-}"
+
+  case "${PUBLIC_URL}" in
+    https://*) SECURE_COOKIES=true ;;
+    *) SECURE_COOKIES=false ;;
+  esac
+  case "${LISTEN}" in
+    127.0.0.1:*|localhost:*) TRUST_PROXY=true ;;
+    *) TRUST_PROXY=false ;;
+  esac
 
   if [ "${DB_DRIVER}" = "mysql" ] && [ -z "${MYSQL_PASSWORD}" ]; then
     echo "MySQL selected but RELAYDOCK_MYSQL_PASSWORD is empty." >&2
@@ -198,11 +352,11 @@ write_env_if_missing() {
 
   umask 077
   {
-    echo "RELAYDOCK_LISTEN=127.0.0.1:8080"
+    echo "RELAYDOCK_LISTEN=${LISTEN}"
     echo "RELAYDOCK_DATA_DIR=${DATA_DIR}"
     echo "RELAYDOCK_PUBLIC_URL=${PUBLIC_URL}"
-    echo "RELAYDOCK_SECURE_COOKIES=true"
-    echo "RELAYDOCK_TRUST_PROXY=true"
+    echo "RELAYDOCK_SECURE_COOKIES=${SECURE_COOKIES}"
+    echo "RELAYDOCK_TRUST_PROXY=${TRUST_PROXY}"
     echo "RELAYDOCK_ADMIN_USERNAME=${ADMIN_USER}"
     echo "RELAYDOCK_ADMIN_PASSWORD=${ADMIN_PASSWORD}"
     echo "RELAYDOCK_ADMIN_PATH=${ADMIN_PATH}"
@@ -350,7 +504,17 @@ start_service() {
     exit 1
   fi
   if command -v curl >/dev/null 2>&1; then
-    curl -fsS http://127.0.0.1:8080/api/health >/dev/null && echo "Health check OK"
+    health_url="http://127.0.0.1:8080/api/health"
+    if [ -f "${ENV_FILE}" ]; then
+      listen_val="$(awk -F= '/^RELAYDOCK_LISTEN=/{print $2; exit}' "${ENV_FILE}" || true)"
+      case "${listen_val}" in
+        *:*)
+          health_host="$(printf '%s' "${listen_val}" | sed 's/0\.0\.0\.0/127.0.0.1/;s/\[::\]/127.0.0.1/')"
+          health_url="http://${health_host}/api/health"
+          ;;
+      esac
+    fi
+    curl -fsS "${health_url}" >/dev/null && echo "Health check OK"
   fi
   echo
   echo "Check bootstrap admin path / password in logs if needed:"
@@ -373,6 +537,7 @@ load_db_driver() {
 main() {
   parse_args "$@"
   need_root
+  configure_interactive
   detect_arch
   ensure_user
   ensure_dirs
@@ -386,7 +551,7 @@ main() {
   start_service
   print_nginx_hint
   echo "Done. Portal: ${RELAYDOCK_PUBLIC_URL:-see RELAYDOCK_PUBLIC_URL in ${ENV_FILE}}"
-  echo "Docs: https://github.com/${REPO}/blob/main/docs/BT_PANEL_CN.md"
+  echo "Docs: https://github.com/ShunziMe/relaydock/blob/main/docs/BT_PANEL_CN.md"
 }
 
 main "$@"

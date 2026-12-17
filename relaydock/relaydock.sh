@@ -228,22 +228,11 @@ cmd_uninstall() {
 
 cmd_install_panel() {
   need_root
-  url="${1:-}"
-  pass="${2:-}"
-  if [ -n "${url}" ] && [ -n "${pass}" ]; then
-    run_remote install-service.sh "${url}" "${pass}"
-  elif [ -n "${url}" ]; then
-    run_remote install-service.sh "${url}"
+  # install-service.sh runs its own interactive wizard (domain/IP, listen, DB, admin).
+  if [ "$#" -ge 1 ]; then
+    run_remote install-service.sh "$@"
   else
-    printf "面板公网地址 (例 https://panel.example.com): "
-    read -r url
-    printf "管理员密码 (回车=自动生成): "
-    read -r pass
-    if [ -n "${pass}" ]; then
-      run_remote install-service.sh "${url}" "${pass}"
-    else
-      run_remote install-service.sh "${url}"
-    fi
+    run_remote install-service.sh
   fi
   install_self
 }
