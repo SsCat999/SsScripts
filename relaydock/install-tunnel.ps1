@@ -1,11 +1,13 @@
 # Install rd-tunnel (RelayDock reverse-tunnel client) on Windows.
 # Panel-hosted:
 #   irm https://panel.example.com/install/tunnel.ps1 | iex
+# Start in background after install by setting RELAYDOCK_CLIENT_TOKEN or the legacy relay variables.
 # Optional env:
-#   RELAYDOCK_VERSION=v0.1.22
-#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.22
+#   RELAYDOCK_VERSION=v0.1.23
+#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.23
 #   RELAYDOCK_INSTALL_DIR=D:\RelayDock\bin
 #   RELAYDOCK_SKIP_CHECKSUM=1
+#   RELAYDOCK_FORCE_DOWNLOAD=1
 $ErrorActionPreference = "Stop"
 
 $Repo = if ($env:RELAYDOCK_REPO) { $env:RELAYDOCK_REPO } else { "SsCat999/SsScripts" }
@@ -14,7 +16,7 @@ $Version = if ($env:RELAYDOCK_VERSION) {
 } elseif ($env:RELAYDOCK_TUNNEL_VERSION) {
     $env:RELAYDOCK_TUNNEL_VERSION
 } else {
-    "v0.1.22"
+    "v0.1.23"
 }
 $InstallDir = if ($env:RELAYDOCK_INSTALL_DIR) {
     $env:RELAYDOCK_INSTALL_DIR
@@ -40,6 +42,13 @@ $Asset = "rd-tunnel-windows-$Arch.exe"
 $InstalledBinary = Join-Path $InstallDir $BinaryName
 $TempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("rd-tunnel-{0}.exe" -f [System.Guid]::NewGuid().ToString("N"))
 $ChecksumFile = "$TempFile.sha256"
+$ForceDownload = $env:RELAYDOCK_FORCE_DOWNLOAD -eq "1"
+$PanelURL = [string]$env:RELAYDOCK_PANEL_URL
+$ClientToken = [string]$env:RELAYDOCK_CLIENT_TOKEN
+$ClientID = [string]$env:RELAYDOCK_CLIENT_ID
+$RelayID = [string]$env:RELAYDOCK_RELAY_ID
+$RelayToken = [string]$env:RELAYDOCK_TOKEN
+$RelayTarget = [string]$env:RELAYDOCK_TARGET
 
 function Get-RelayDockProxyCandidates {
     $candidates = New-Object System.Collections.Generic.List[string]
@@ -150,49 +159,169 @@ function Add-InstallDirToPath {
     }
 }
 
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-
-$candidateUrls = New-Object System.Collections.Generic.List[string]
-$candidateUrls.Add("$PackageBase/$Asset") | Out-Null
-if ($Repo -eq "SsCat999/SsScripts" -and -not $env:RELAYDOCK_PACKAGE_BASE) {
-    $candidateUrls.Add("https://cdn.jsdelivr.net/gh/$Repo@main/packages/$Version/$Asset") | Out-Null
+function Get-ExistingTunnelBinary {
+    if (Test-Path -LiteralPath $InstalledBinary) {
+        return $InstalledBinary
+    }
+    $command = Get-Command rd-tunnel.exe -ErrorAction SilentlyContinue
+    if ($command) {
+        return $command.Source
+    }
+    return ""
 }
 
-try {
-    $downloaded = $false
-    foreach ($url in $candidateUrls) {
-        Write-Host "Trying $url"
-        try {
-            Invoke-RelayDockDownload -Uri $url -OutFile $TempFile
-            if (-not (Test-Path -LiteralPath $TempFile) -or (Get-Item -LiteralPath $TempFile).Length -le 0) {
-                throw "download empty"
-            }
-            Test-Checksum $url
-            $downloaded = $true
-            break
-        } catch {
-            Remove-Item -LiteralPath $TempFile -Force -ErrorAction SilentlyContinue
-            Remove-Item -LiteralPath $ChecksumFile -Force -ErrorAction SilentlyContinue
-            Write-Warning "Download failed: $url"
+function Get-TunnelStateDir {
+    return (Join-Path $env:LOCALAPPDATA "RelayDock")
+}
+
+function Get-TunnelInstanceKey {
+    if ($ClientID) {
+        return "client-$ClientID"
+    }
+    if ($RelayID) {
+        return "relay-$RelayID"
+    }
+    return "default"
+}
+
+function Stop-ExistingTunnelInstance([string]$PidFile) {
+    if (-not (Test-Path -LiteralPath $PidFile)) {
+        return
+    }
+    $oldPid = (Get-Content -LiteralPath $PidFile -TotalCount 1).Trim()
+    if ($oldPid) {
+        $process = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
+        if ($process) {
+            Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue
         }
     }
+    Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue
+}
 
-    if (-not $downloaded) {
-        Write-Host "Unable to download $Asset" -ForegroundColor Red
-        Write-Host "Public packages: https://github.com/$Repo/tree/main/packages/$Version" -ForegroundColor Yellow
-        Write-Host "The public mirror currently publishes Linux tunnel builds; Windows packages may be missing." -ForegroundColor Yellow
-        Write-Host "Workarounds:" -ForegroundColor Yellow
-        Write-Host "  1) Upload $Asset (+ .sha256) to SsScripts/packages/$Version/"
-        Write-Host "  2) Set RELAYDOCK_PACKAGE_BASE to a host that serves $Asset"
-        Write-Host "  3) Copy a prebuilt binary to $InstalledBinary"
-        throw "rd-tunnel install failed"
+function Invoke-TunnelBinary {
+    param(
+        [Parameter(Mandatory = $true)][string]$BinaryPath,
+        [Parameter(Mandatory = $true)][string[]]$Arguments
+    )
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & $BinaryPath @Arguments 2>&1
+        $text = (
+            $output | ForEach-Object {
+                if ($_ -is [System.Management.Automation.ErrorRecord]) {
+                    $_.ToString()
+                } else {
+                    "$_"
+                }
+            }
+        ) -join [Environment]::NewLine
+        return @{
+            ExitCode = $LASTEXITCODE
+            Text     = $text
+        }
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+}
+
+function Start-TunnelClient([string]$BinaryPath) {
+    $shouldStart = $ClientToken -or ($RelayID -and $RelayToken -and $RelayTarget)
+    if (-not $shouldStart) {
+        return
+    }
+    if (-not $PanelURL) {
+        throw "Missing panel URL. Re-run the command copied from the panel."
     }
 
-    Copy-Item -LiteralPath $TempFile -Destination $InstalledBinary -Force
-    Add-InstallDirToPath
-    Write-Host "Installed rd-tunnel to $InstalledBinary"
-    Write-Host "Open a new terminal if the rd-tunnel command is not found."
-} finally {
-    Remove-Item -LiteralPath $TempFile -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $ChecksumFile -Force -ErrorAction SilentlyContinue
+    $stateDir = Get-TunnelStateDir
+    New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+    $pidFile = Join-Path $stateDir ("rd-tunnel-{0}.pid" -f (Get-TunnelInstanceKey))
+    Stop-ExistingTunnelInstance $pidFile
+
+    $startArgs = @("--server", $PanelURL)
+    if ($ClientToken) {
+        $startArgs += @("--client-token", $ClientToken)
+    } else {
+        $startArgs += @("--relay-id", $RelayID, "--token", $RelayToken, "--target", $RelayTarget)
+    }
+
+    $helpResult = Invoke-TunnelBinary -BinaryPath $BinaryPath -Arguments @("--help")
+    if ($helpResult.Text -match '(^|\s)-{1,2}daemon(\s|=|$)') {
+        $startResult = Invoke-TunnelBinary -BinaryPath $BinaryPath -Arguments (@("--daemon") + $startArgs)
+        if ($startResult.Text) {
+            Write-Host $startResult.Text.TrimEnd()
+        }
+        if ($startResult.ExitCode -ne 0) {
+            throw "rd-tunnel failed to start in the background"
+        }
+        if ($startResult.Text -match "pid\s+(\d+)") {
+            Set-Content -LiteralPath $pidFile -Value $Matches[1]
+        }
+        return
+    }
+
+    $logOut = Join-Path $stateDir "rd-tunnel.out.log"
+    $logErr = Join-Path $stateDir "rd-tunnel.err.log"
+    $process = Start-Process -FilePath $BinaryPath -ArgumentList $startArgs -WindowStyle Hidden -RedirectStandardOutput $logOut -RedirectStandardError $logErr -PassThru
+    Set-Content -LiteralPath $pidFile -Value $process.Id
+    Write-Host "rd-tunnel started in background, pid $($process.Id), log $logOut"
 }
+
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+
+$binaryPath = ""
+if (-not $ForceDownload) {
+    $binaryPath = Get-ExistingTunnelBinary
+}
+if ($binaryPath) {
+    Write-Host "Found existing $binaryPath; skip download"
+} else {
+    $candidateUrls = New-Object System.Collections.Generic.List[string]
+    $candidateUrls.Add("$PackageBase/$Asset") | Out-Null
+    if ($Repo -eq "SsCat999/SsScripts" -and -not $env:RELAYDOCK_PACKAGE_BASE) {
+        $candidateUrls.Add("https://cdn.jsdelivr.net/gh/$Repo@main/packages/$Version/$Asset") | Out-Null
+    }
+
+    try {
+        $downloaded = $false
+        foreach ($url in $candidateUrls) {
+            Write-Host "Trying $url"
+            try {
+                Invoke-RelayDockDownload -Uri $url -OutFile $TempFile
+                if (-not (Test-Path -LiteralPath $TempFile) -or (Get-Item -LiteralPath $TempFile).Length -le 0) {
+                    throw "download empty"
+                }
+                Test-Checksum $url
+                $downloaded = $true
+                break
+            } catch {
+                Remove-Item -LiteralPath $TempFile -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $ChecksumFile -Force -ErrorAction SilentlyContinue
+                Write-Warning "Download failed: $url"
+            }
+        }
+
+        if (-not $downloaded) {
+            Write-Host "Unable to download $Asset" -ForegroundColor Red
+            Write-Host "Public packages: https://github.com/$Repo/tree/main/packages/$Version" -ForegroundColor Yellow
+            Write-Host "The public mirror currently publishes Linux tunnel builds; Windows packages may be missing." -ForegroundColor Yellow
+            Write-Host "Workarounds:" -ForegroundColor Yellow
+            Write-Host "  1) Upload $Asset (+ .sha256) to SsScripts/packages/$Version/"
+            Write-Host "  2) Set RELAYDOCK_PACKAGE_BASE to a host that serves $Asset"
+            Write-Host "  3) Copy a prebuilt binary to $InstalledBinary"
+            throw "rd-tunnel install failed"
+        }
+
+        Copy-Item -LiteralPath $TempFile -Destination $InstalledBinary -Force
+        Add-InstallDirToPath
+        Write-Host "Installed rd-tunnel to $InstalledBinary"
+        Write-Host "Open a new terminal if the rd-tunnel command is not found."
+        $binaryPath = $InstalledBinary
+    } finally {
+        Remove-Item -LiteralPath $TempFile -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $ChecksumFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Start-TunnelClient $binaryPath

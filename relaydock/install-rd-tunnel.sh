@@ -3,16 +3,59 @@
 #
 # Panel-hosted:
 #   curl -fsSL https://panel.example.com/install/tunnel.sh | sh
+# Start in background after install:
+#   curl -fsSL https://panel.example.com/install/tunnel.sh | sh -s -- --client-token TOKEN --client-id 1
 # Optional:
-#   RELAYDOCK_VERSION=v0.1.22
-#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.22
+#   RELAYDOCK_VERSION=v0.1.23
+#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.23
 #   RELAYDOCK_INSTALL_DIR=$HOME/.local/bin
 #   RELAYDOCK_SKIP_CHECKSUM=1
+#   RELAYDOCK_FORCE_DOWNLOAD=1
 set -eu
+
+SERVER="${RELAYDOCK_PANEL_URL:-}"
+CLIENT_TOKEN="${RELAYDOCK_CLIENT_TOKEN:-}"
+CLIENT_ID="${RELAYDOCK_CLIENT_ID:-}"
+RELAY_ID="${RELAYDOCK_RELAY_ID:-}"
+TOKEN="${RELAYDOCK_TOKEN:-}"
+TARGET="${RELAYDOCK_TARGET:-}"
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --server)
+      SERVER="${2:-}"
+      shift 2
+      ;;
+    --client-token)
+      CLIENT_TOKEN="${2:-}"
+      shift 2
+      ;;
+    --client-id)
+      CLIENT_ID="${2:-}"
+      shift 2
+      ;;
+    --relay-id)
+      RELAY_ID="${2:-}"
+      shift 2
+      ;;
+    --token)
+      TOKEN="${2:-}"
+      shift 2
+      ;;
+    --target)
+      TARGET="${2:-}"
+      shift 2
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
 
 # Prebuilt packages are published to the public SsScripts package mirror.
 REPO="${RELAYDOCK_REPO:-SsCat999/SsScripts}"
-VERSION="${RELAYDOCK_VERSION:-${RELAYDOCK_TUNNEL_VERSION:-v0.1.22}}"
+VERSION="${RELAYDOCK_VERSION:-${RELAYDOCK_TUNNEL_VERSION:-v0.1.23}}"
 INSTALL_DIR="${RELAYDOCK_INSTALL_DIR:-${HOME}/.local/bin}"
 BINARY_NAME="rd-tunnel"
 PACKAGE_BASE="${RELAYDOCK_PACKAGE_BASE:-https://raw.githubusercontent.com/${REPO}/main/packages/${VERSION}}"
@@ -37,9 +80,18 @@ case "$(uname -m)" in
 esac
 
 ASSET="rd-tunnel-${OS}-${ARCH}"
-TMP_FILE="$(mktemp "${TMPDIR:-/tmp}/${BINARY_NAME}.XXXXXX")"
-CHECKSUM_FILE="${TMP_FILE}.sha256"
-trap 'rm -f "${TMP_FILE}" "${CHECKSUM_FILE}"' EXIT INT TERM
+TMP_FILE=""
+CHECKSUM_FILE=""
+BINARY_PATH=""
+cleanup_download() {
+  if [ -n "${TMP_FILE}" ]; then
+    rm -f "${TMP_FILE}"
+  fi
+  if [ -n "${CHECKSUM_FILE}" ]; then
+    rm -f "${CHECKSUM_FILE}"
+  fi
+}
+trap cleanup_download EXIT INT TERM
 
 is_github_url() {
   case "$1" in
@@ -188,41 +240,137 @@ finish_install() {
   esac
 }
 
-CANDIDATE_URLS=""
-# 1) Caller-provided or default package base (raw.githubusercontent)
-CANDIDATE_URLS="${CANDIDATE_URLS} ${PACKAGE_BASE}/${ASSET}"
-# 2) jsDelivr CDN for the public package mirror (often works when raw GitHub is reset)
-if [ "${REPO}" = "SsCat999/SsScripts" ] && [ -z "${RELAYDOCK_PACKAGE_BASE:-}" ]; then
-  CANDIDATE_URLS="${CANDIDATE_URLS} https://cdn.jsdelivr.net/gh/${REPO}@main/packages/${VERSION}/${ASSET}"
-fi
-
-downloaded=0
-for url in ${CANDIDATE_URLS}; do
-  echo "Trying ${url}"
-  if download "${url}" "${TMP_FILE}"; then
-    if [ ! -s "${TMP_FILE}" ]; then
-      echo "Download was empty: ${url}" >&2
-      rm -f "${TMP_FILE}"
-      continue
-    fi
-    if ! verify_checksum "${url}"; then
-      rm -f "${TMP_FILE}" "${CHECKSUM_FILE}"
-      continue
-    fi
-    downloaded=1
-    break
+resolve_existing_binary() {
+  if [ -x "${INSTALL_DIR}/${BINARY_NAME}" ]; then
+    BINARY_PATH="${INSTALL_DIR}/${BINARY_NAME}"
+    return 0
   fi
-done
+  if command -v "${BINARY_NAME}" >/dev/null 2>&1; then
+    BINARY_PATH="$(command -v "${BINARY_NAME}")"
+    return 0
+  fi
+  return 1
+}
 
-if [ "${downloaded}" -ne 1 ]; then
-  echo "Unable to download ${BINARY_NAME} (${ASSET})." >&2
-  echo "Public packages live under:" >&2
-  echo "  https://github.com/${REPO}/tree/main/packages/${VERSION}" >&2
-  echo "Workarounds:" >&2
-  echo "  1) set RELAYDOCK_VERSION to a package directory that contains ${ASSET}" >&2
-  echo "  2) set RELAYDOCK_PACKAGE_BASE to a directory hosting ${ASSET} and ${ASSET}.sha256" >&2
-  echo "  3) copy a prebuilt binary into ${INSTALL_DIR}/${BINARY_NAME}" >&2
-  exit 1
+download_and_install() {
+  TMP_FILE="$(mktemp "${TMPDIR:-/tmp}/${BINARY_NAME}.XXXXXX")"
+  CHECKSUM_FILE="${TMP_FILE}.sha256"
+  CANDIDATE_URLS=""
+  # 1) Caller-provided or default package base (raw.githubusercontent)
+  CANDIDATE_URLS="${CANDIDATE_URLS} ${PACKAGE_BASE}/${ASSET}"
+  # 2) jsDelivr CDN for the public package mirror (often works when raw GitHub is reset)
+  if [ "${REPO}" = "SsCat999/SsScripts" ] && [ -z "${RELAYDOCK_PACKAGE_BASE:-}" ]; then
+    CANDIDATE_URLS="${CANDIDATE_URLS} https://cdn.jsdelivr.net/gh/${REPO}@main/packages/${VERSION}/${ASSET}"
+  fi
+
+  downloaded=0
+  for url in ${CANDIDATE_URLS}; do
+    echo "Trying ${url}"
+    if download "${url}" "${TMP_FILE}"; then
+      if [ ! -s "${TMP_FILE}" ]; then
+        echo "Download was empty: ${url}" >&2
+        rm -f "${TMP_FILE}"
+        continue
+      fi
+      if ! verify_checksum "${url}"; then
+        rm -f "${TMP_FILE}" "${CHECKSUM_FILE}"
+        continue
+      fi
+      downloaded=1
+      break
+    fi
+  done
+
+  if [ "${downloaded}" -ne 1 ]; then
+    echo "Unable to download ${BINARY_NAME} (${ASSET})." >&2
+    echo "Public packages live under:" >&2
+    echo "  https://github.com/${REPO}/tree/main/packages/${VERSION}" >&2
+    echo "Workarounds:" >&2
+    echo "  1) set RELAYDOCK_VERSION to a package directory that contains ${ASSET}" >&2
+    echo "  2) set RELAYDOCK_PACKAGE_BASE to a directory hosting ${ASSET} and ${ASSET}.sha256" >&2
+    echo "  3) copy a prebuilt binary into ${INSTALL_DIR}/${BINARY_NAME}" >&2
+    exit 1
+  fi
+
+  finish_install
+  BINARY_PATH="${INSTALL_DIR}/${BINARY_NAME}"
+}
+
+state_dir() {
+  printf '%s\n' "${HOME}/.local/share/relaydock"
+}
+
+instance_key() {
+  if [ -n "${CLIENT_ID}" ]; then
+    printf 'client-%s\n' "${CLIENT_ID}"
+    return
+  fi
+  if [ -n "${RELAY_ID}" ]; then
+    printf 'relay-%s\n' "${RELAY_ID}"
+    return
+  fi
+  printf 'default\n'
+}
+
+stop_existing_instance() {
+  pid_file="$1"
+  if [ ! -f "${pid_file}" ]; then
+    return 0
+  fi
+  old_pid="$(tr -d ' \r\n' < "${pid_file}")"
+  if [ -n "${old_pid}" ] && kill -0 "${old_pid}" 2>/dev/null; then
+    kill "${old_pid}" 2>/dev/null || true
+    sleep 1
+    if kill -0 "${old_pid}" 2>/dev/null; then
+      kill -9 "${old_pid}" 2>/dev/null || true
+    fi
+  fi
+  rm -f "${pid_file}"
+}
+
+start_tunnel() {
+  if [ -z "${CLIENT_TOKEN}" ] && { [ -z "${RELAY_ID}" ] || [ -z "${TOKEN}" ] || [ -z "${TARGET}" ]; }; then
+    return 0
+  fi
+  if [ -z "${SERVER}" ]; then
+    echo "Missing panel URL. Re-run the command copied from the panel." >&2
+    exit 1
+  fi
+  if [ -z "${BINARY_PATH}" ] || [ ! -x "${BINARY_PATH}" ]; then
+    echo "rd-tunnel is not installed." >&2
+    exit 1
+  fi
+
+  mkdir -p "$(state_dir)"
+  pid_file="$(state_dir)/rd-tunnel-$(instance_key).pid"
+  log_file="$(state_dir)/rd-tunnel.log"
+  stop_existing_instance "${pid_file}"
+
+  set -- --server "${SERVER}"
+  if [ -n "${CLIENT_TOKEN}" ]; then
+    set -- "$@" --client-token "${CLIENT_TOKEN}"
+  else
+    set -- "$@" --relay-id "${RELAY_ID}" --token "${TOKEN}" --target "${TARGET}"
+  fi
+
+  if "${BINARY_PATH}" --help 2>&1 | grep -Eq -- '(^|[[:space:]])-{1,2}daemon([[:space:]=]|$)'; then
+    start_output="$("${BINARY_PATH}" --daemon "$@")"
+    echo "${start_output}"
+    daemon_pid="$(printf '%s\n' "${start_output}" | sed -n 's/.*pid \([0-9][0-9]*\).*/\1/p' | head -n 1)"
+  else
+    nohup "${BINARY_PATH}" "$@" >> "${log_file}" 2>&1 &
+    daemon_pid="$!"
+    echo "rd-tunnel started in background, pid ${daemon_pid}, log ${log_file}"
+  fi
+  if [ -n "${daemon_pid}" ]; then
+    printf '%s\n' "${daemon_pid}" > "${pid_file}"
+  fi
+}
+
+if [ "${RELAYDOCK_FORCE_DOWNLOAD:-0}" != "1" ] && resolve_existing_binary; then
+  echo "Found existing ${BINARY_PATH}; skip download"
+else
+  download_and_install
 fi
 
-finish_install
+start_tunnel
