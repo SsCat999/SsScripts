@@ -27,7 +27,7 @@ resolve_script_base() {
 }
 
 REPO="${RELAYDOCK_REPO:-SsCat999/SsScripts}"
-VERSION="${RELAYDOCK_VERSION:-v0.1.17}"
+VERSION="${RELAYDOCK_VERSION:-v0.1.19}"
 PREFIX="${RELAYDOCK_PREFIX:-/opt/relaydock}"
 BIN_DIR="${PREFIX}/bin"
 DATA_DIR="${PREFIX}/data"
@@ -232,11 +232,72 @@ detect_arch() {
   esac
 }
 
-download() {
+is_github_url() {
+  case "$1" in
+    *github.com/*|*githubusercontent.com/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+append_proxy_candidate() {
+  candidate="$1"
+  [ -n "${candidate}" ] || return 0
+  case " ${PROXY_CANDIDATES} " in
+    *" ${candidate} "*) return 0 ;;
+  esac
+  PROXY_CANDIDATES="${PROXY_CANDIDATES} ${candidate}"
+}
+
+collect_download_proxies() {
+  PROXY_CANDIDATES=""
+  append_proxy_candidate "${RELAYDOCK_DOWNLOAD_PROXY:-}"
+  append_proxy_candidate "${ALL_PROXY:-}"
+  append_proxy_candidate "${all_proxy:-}"
+  append_proxy_candidate "${HTTPS_PROXY:-}"
+  append_proxy_candidate "${https_proxy:-}"
+  append_proxy_candidate "${HTTP_PROXY:-}"
+  append_proxy_candidate "${http_proxy:-}"
+  append_proxy_candidate "socks5h://127.0.0.1:1080"
+  append_proxy_candidate "socks5h://127.0.0.1:10808"
+  append_proxy_candidate "http://127.0.0.1:7890"
+  append_proxy_candidate "http://127.0.0.1:7897"
+  if grep -qiE 'microsoft|wsl' /proc/version 2>/dev/null; then
+    host_ip="$(awk '/^nameserver / { print $2; exit }' /etc/resolv.conf 2>/dev/null || true)"
+    if [ -z "${host_ip}" ]; then
+      host_ip="$(ip route 2>/dev/null | awk '/default/ { print $3; exit }' || true)"
+    fi
+    if [ -n "${host_ip}" ]; then
+      append_proxy_candidate "socks5h://${host_ip}:1080"
+      append_proxy_candidate "http://${host_ip}:7890"
+    fi
+  fi
+}
+
+fetch_url() {
   source_url="$1"
   target_file="$2"
+  proxy_url="$3"
+  direct="$4"
   if command -v curl >/dev/null 2>&1; then
-    if [ -n "${GITHUB_TOKEN}" ]; then
+    if [ "${direct}" = "1" ]; then
+      if [ -n "${GITHUB_TOKEN:-}" ]; then
+        curl -fsSL --noproxy '*' --retry 2 --connect-timeout 8 \
+          -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+          -H "Accept: application/octet-stream" \
+          "${source_url}" -o "${target_file}"
+      else
+        curl -fsSL --noproxy '*' --retry 2 --connect-timeout 8 "${source_url}" -o "${target_file}"
+      fi
+    elif [ -n "${proxy_url}" ]; then
+      if [ -n "${GITHUB_TOKEN:-}" ]; then
+        curl -fsSL --proxy "${proxy_url}" --retry 2 --connect-timeout 6 \
+          -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+          -H "Accept: application/octet-stream" \
+          "${source_url}" -o "${target_file}"
+      else
+        curl -fsSL --proxy "${proxy_url}" --retry 2 --connect-timeout 6 "${source_url}" -o "${target_file}"
+      fi
+    elif [ -n "${GITHUB_TOKEN:-}" ]; then
       curl -fsSL --retry 3 --connect-timeout 15 \
         -H "Authorization: Bearer ${GITHUB_TOKEN}" \
         -H "Accept: application/octet-stream" \
@@ -245,7 +306,27 @@ download() {
       curl -fsSL --retry 3 --connect-timeout 15 "${source_url}" -o "${target_file}"
     fi
   elif command -v wget >/dev/null 2>&1; then
-    if [ -n "${GITHUB_TOKEN}" ]; then
+    if [ "${direct}" = "1" ]; then
+      if [ -n "${GITHUB_TOKEN:-}" ]; then
+        wget -q --no-proxy --timeout=8 --tries=2 \
+          --header="Authorization: Bearer ${GITHUB_TOKEN}" \
+          --header="Accept: application/octet-stream" \
+          -O "${target_file}" "${source_url}"
+      else
+        wget -q --no-proxy --timeout=8 --tries=2 -O "${target_file}" "${source_url}"
+      fi
+    elif [ -n "${proxy_url}" ]; then
+      if [ -n "${GITHUB_TOKEN:-}" ]; then
+        https_proxy="${proxy_url}" http_proxy="${proxy_url}" all_proxy="${proxy_url}" \
+          wget -q --timeout=8 --tries=2 \
+            --header="Authorization: Bearer ${GITHUB_TOKEN}" \
+            --header="Accept: application/octet-stream" \
+            -O "${target_file}" "${source_url}"
+      else
+        https_proxy="${proxy_url}" http_proxy="${proxy_url}" all_proxy="${proxy_url}" \
+          wget -q --timeout=8 --tries=2 -O "${target_file}" "${source_url}"
+      fi
+    elif [ -n "${GITHUB_TOKEN:-}" ]; then
       wget -q --timeout=15 --tries=3 \
         --header="Authorization: Bearer ${GITHUB_TOKEN}" \
         --header="Accept: application/octet-stream" \
@@ -258,6 +339,33 @@ download() {
     return 1
   fi
 }
+
+download() {
+  source_url="$1"
+  target_file="$2"
+  if ! is_github_url "${source_url}"; then
+    fetch_url "${source_url}" "${target_file}" "" ""
+    return
+  fi
+  echo "Checking GitHub connectivity for ${source_url}"
+  if fetch_url "${source_url}" "${target_file}" "" "1"; then
+    echo "GitHub is reachable directly."
+    return 0
+  fi
+  echo "GitHub is not reachable directly; looking for a proxy..."
+  collect_download_proxies
+  for proxy_url in ${PROXY_CANDIDATES}; do
+    echo "Trying proxy ${proxy_url}"
+    if fetch_url "${source_url}" "${target_file}" "${proxy_url}" ""; then
+      echo "Downloaded through proxy ${proxy_url}"
+      return 0
+    fi
+  done
+  echo "无法直连 GitHub，也没有找到可用代理。" >&2
+  echo "请开启 SOCKS5 或 HTTP 代理后重试，例如: export ALL_PROXY=socks5h://127.0.0.1:1080" >&2
+  return 1
+}
+
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then
