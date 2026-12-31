@@ -2,8 +2,8 @@
 # Panel-hosted:
 #   irm https://panel.example.com/install/tunnel.ps1 | iex
 # Optional env:
-#   RELAYDOCK_VERSION=v0.1.19
-#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.19
+#   RELAYDOCK_VERSION=v0.1.20
+#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.20
 #   RELAYDOCK_INSTALL_DIR=D:\RelayDock\bin
 #   RELAYDOCK_SKIP_CHECKSUM=1
 $ErrorActionPreference = "Stop"
@@ -14,7 +14,7 @@ $Version = if ($env:RELAYDOCK_VERSION) {
 } elseif ($env:RELAYDOCK_TUNNEL_VERSION) {
     $env:RELAYDOCK_TUNNEL_VERSION
 } else {
-    "v0.1.19"
+    "v0.1.20"
 }
 $InstallDir = if ($env:RELAYDOCK_INSTALL_DIR) {
     $env:RELAYDOCK_INSTALL_DIR

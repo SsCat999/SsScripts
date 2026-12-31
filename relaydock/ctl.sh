@@ -37,6 +37,21 @@ append_proxy_candidate() {
   PROXY_CANDIDATES="${PROXY_CANDIDATES} ${candidate}"
 }
 
+
+append_wsl_host_proxy() {
+  host_ip="$1"
+  [ -n "${host_ip}" ] || return 0
+  case "${host_ip}" in
+    127.*|::1) return 0 ;;
+  esac
+  append_proxy_candidate "socks5h://${host_ip}:1080"
+  append_proxy_candidate "http://${host_ip}:1080"
+  append_proxy_candidate "socks5h://${host_ip}:10808"
+  append_proxy_candidate "http://${host_ip}:10808"
+  append_proxy_candidate "http://${host_ip}:7890"
+  append_proxy_candidate "http://${host_ip}:7897"
+}
+
 collect_download_proxies() {
   PROXY_CANDIDATES=""
   append_proxy_candidate "${RELAYDOCK_DOWNLOAD_PROXY:-}"
@@ -47,18 +62,16 @@ collect_download_proxies() {
   append_proxy_candidate "${HTTP_PROXY:-}"
   append_proxy_candidate "${http_proxy:-}"
   append_proxy_candidate "socks5h://127.0.0.1:1080"
+  append_proxy_candidate "http://127.0.0.1:1080"
   append_proxy_candidate "socks5h://127.0.0.1:10808"
   append_proxy_candidate "http://127.0.0.1:7890"
   append_proxy_candidate "http://127.0.0.1:7897"
   if grep -qiE 'microsoft|wsl' /proc/version 2>/dev/null; then
-    host_ip="$(awk '/^nameserver / { print $2; exit }' /etc/resolv.conf 2>/dev/null || true)"
-    if [ -z "${host_ip}" ]; then
-      host_ip="$(ip route 2>/dev/null | awk '/default/ { print $3; exit }' || true)"
-    fi
-    if [ -n "${host_ip}" ]; then
-      append_proxy_candidate "socks5h://${host_ip}:1080"
-      append_proxy_candidate "http://${host_ip}:7890"
-    fi
+    # WSL2 NAT: Windows host is usually the default gateway.
+    # resolv.conf nameserver is often a DNS stub such as 10.255.255.254.
+    for host_ip in $(ip route 2>/dev/null | awk '/default/ { print $3; exit }' || true)       $(awk '/^nameserver / { print $2 }' /etc/resolv.conf 2>/dev/null || true); do
+      append_wsl_host_proxy "${host_ip}"
+    done
   fi
 }
 
