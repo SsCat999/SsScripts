@@ -3,8 +3,8 @@
 #   irm https://panel.example.com/install/tunnel.ps1 | iex
 # Start in background after install by setting RELAYDOCK_CLIENT_TOKEN or the legacy relay variables.
 # Optional env:
-#   RELAYDOCK_VERSION=v0.1.23
-#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.23
+#   RELAYDOCK_VERSION=v0.1.24
+#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.24
 #   RELAYDOCK_INSTALL_DIR=D:\RelayDock\bin
 #   RELAYDOCK_SKIP_CHECKSUM=1
 #   RELAYDOCK_FORCE_DOWNLOAD=1
@@ -16,7 +16,7 @@ $Version = if ($env:RELAYDOCK_VERSION) {
 } elseif ($env:RELAYDOCK_TUNNEL_VERSION) {
     $env:RELAYDOCK_TUNNEL_VERSION
 } else {
-    "v0.1.23"
+    "v0.1.24"
 }
 $InstallDir = if ($env:RELAYDOCK_INSTALL_DIR) {
     $env:RELAYDOCK_INSTALL_DIR
