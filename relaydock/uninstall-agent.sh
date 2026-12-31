@@ -115,17 +115,28 @@ echo "==> 停止 rd-agent"
 if command -v systemctl >/dev/null 2>&1; then
   systemctl stop rd-agent 2>/dev/null || true
   systemctl disable rd-agent 2>/dev/null || true
+  systemctl stop rd-firewall-agent.path rd-firewall-agent.service 2>/dev/null || true
+  systemctl disable rd-firewall-agent.path 2>/dev/null || true
 fi
 
 if [ -f "${UNIT_FILE}" ]; then
   rm -f "${UNIT_FILE}"
   echo "已删除 ${UNIT_FILE}"
 fi
+if [ -x "${PREFIX}/bin/rd-firewall" ]; then
+  mkdir -p "${PREFIX}/data"
+  printf '%s\n' '{"backend":"off","comment":"relaydock-agent","ports":[]}' > "${PREFIX}/data/firewall-desired.json"
+  "${PREFIX}/bin/rd-firewall" sync \
+    --state "${PREFIX}/data/firewall-desired.json" \
+    --applied "${PREFIX}/data/firewall-applied.json" \
+    --status "${PREFIX}/data/firewall-status.json" >/dev/null 2>&1 || true
+fi
+rm -f /etc/systemd/system/rd-firewall-agent.service /etc/systemd/system/rd-firewall-agent.path
 systemctl daemon-reload 2>/dev/null || true
 
 stop_owned_processes "${PREFIX}"
 
-rm -f "${PREFIX}/bin/rd-agent" "${PREFIX}/bin/rd-agent.next"
+rm -f "${PREFIX}/bin/rd-agent" "${PREFIX}/bin/rd-agent.next" "${PREFIX}/bin/rd-firewall"
 
 if [ "${PURGE}" = "1" ]; then
   echo "==> 完全卸载：只删除本 Agent 安装目录、配置和数据"

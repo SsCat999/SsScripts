@@ -475,6 +475,53 @@ install_binary() {
   echo "Installed ${TARGET}"
 }
 
+install_firewall_helper() {
+  firewall_asset="rd-firewall-${OS}-${ARCH}"
+  if [ "${VERSION}" = "latest" ]; then
+    download_url="https://github.com/${REPO}/releases/latest/download/${firewall_asset}"
+  else
+    download_url="https://github.com/${REPO}/releases/download/${VERSION}/${firewall_asset}"
+  fi
+  firewall_tmp="$(mktemp "${TMPDIR:-/tmp}/rd-firewall.XXXXXX")"
+  if ! download "${download_url}" "${firewall_tmp}"; then
+    echo "未找到 ${firewall_asset}，节点端口自动放行将在下次完整更新后启用。"
+    rm -f "${firewall_tmp}"
+    return 0
+  fi
+  install -m 0755 "${firewall_tmp}" "${BIN_DIR}/rd-firewall"
+  chown root:root "${BIN_DIR}/rd-firewall"
+  rm -f "${firewall_tmp}"
+  cat > /etc/systemd/system/rd-firewall-agent.service <<EOF
+[Unit]
+Description=RelayDock agent firewall sync
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=${BIN_DIR}/rd-firewall sync --state ${DATA_DIR}/firewall-desired.json --applied ${DATA_DIR}/firewall-applied.json --status ${DATA_DIR}/firewall-status.json
+EOF
+  cat > /etc/systemd/system/rd-firewall-agent.path <<EOF
+[Unit]
+Description=Watch RelayDock agent firewall desired ports
+
+[Path]
+PathChanged=${DATA_DIR}/firewall-desired.json
+PathModified=${DATA_DIR}/firewall-desired.json
+Unit=rd-firewall-agent.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload
+    systemctl enable --now rd-firewall-agent.path >/dev/null 2>&1 || true
+    if [ -f "${DATA_DIR}/firewall-desired.json" ]; then
+      systemctl start rd-firewall-agent.service >/dev/null 2>&1 || true
+    fi
+  fi
+  echo "Installed ${BIN_DIR}/rd-firewall"
+}
+
 start_service() {
   if ! command -v systemctl >/dev/null 2>&1; then
     echo "systemd not found; start the agent manually." >&2
@@ -505,6 +552,7 @@ main() {
   write_env_if_missing
   write_unit
   install_binary
+  install_firewall_helper
   warn_occupied_agent_ports
   start_service
   echo "Done. Check node status in the admin console."

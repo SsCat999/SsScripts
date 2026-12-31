@@ -27,7 +27,7 @@ resolve_script_base() {
 }
 
 REPO="${RELAYDOCK_REPO:-SsCat999/SsScripts}"
-VERSION="${RELAYDOCK_VERSION:-v0.1.20}"
+VERSION="${RELAYDOCK_VERSION:-v0.1.21}"
 PREFIX="${RELAYDOCK_PREFIX:-/opt/relaydock}"
 BIN_DIR="${PREFIX}/bin"
 DATA_DIR="${PREFIX}/data"
@@ -952,6 +952,49 @@ install_binary() {
   echo "Installed ${TARGET}"
 }
 
+install_firewall_helper() {
+  firewall_asset="rd-firewall-${OS}-${ARCH}"
+  firewall_tmp="$(mktemp "${TMPDIR:-/tmp}/rd-firewall.XXXXXX")"
+  firewall_sum="${firewall_tmp}.sha256"
+  if ! download_verified_asset "${firewall_asset}" "${firewall_tmp}" "${firewall_sum}"; then
+    echo "未找到 ${firewall_asset}，自动放行端口将在下次完整更新后启用。"
+    rm -f "${firewall_tmp}" "${firewall_sum}"
+    return 0
+  fi
+  install -m 0755 "${firewall_tmp}" "${BIN_DIR}/rd-firewall"
+  chown root:root "${BIN_DIR}/rd-firewall"
+  rm -f "${firewall_tmp}" "${firewall_sum}"
+  cat > /etc/systemd/system/rd-firewall-server.service <<EOF
+[Unit]
+Description=RelayDock server firewall sync
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=${BIN_DIR}/rd-firewall sync --state ${DATA_DIR}/firewall-desired.json --applied ${DATA_DIR}/firewall-applied.json --status ${DATA_DIR}/firewall-status.json
+EOF
+  cat > /etc/systemd/system/rd-firewall-server.path <<EOF
+[Unit]
+Description=Watch RelayDock server firewall desired ports
+
+[Path]
+PathChanged=${DATA_DIR}/firewall-desired.json
+PathModified=${DATA_DIR}/firewall-desired.json
+Unit=rd-firewall-server.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload
+    systemctl enable --now rd-firewall-server.path >/dev/null 2>&1 || true
+    if [ -f "${DATA_DIR}/firewall-desired.json" ]; then
+      systemctl start rd-firewall-server.service >/dev/null 2>&1 || true
+    fi
+  fi
+  echo "Installed ${BIN_DIR}/rd-firewall"
+}
+
 print_nginx_hint() {
   cat <<'EOF'
 
@@ -1101,6 +1144,7 @@ main() {
   load_db_driver
   write_unit
   install_binary
+  install_firewall_helper
   install_ctl
   apply_panel_listen "$(env_value "${ENV_FILE}" RELAYDOCK_LISTEN)"
   start_service

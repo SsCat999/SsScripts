@@ -557,6 +557,53 @@ install_binary() {
   echo "Installed ${TARGET}"
 }
 
+install_firewall_helper() {
+  firewall_asset="rd-firewall-${OS}-${ARCH}"
+  if [ "${VERSION}" = "latest" ]; then
+    download_url="https://github.com/${REPO}/releases/latest/download/${firewall_asset}"
+  else
+    download_url="https://github.com/${REPO}/releases/download/${VERSION}/${firewall_asset}"
+  fi
+  firewall_tmp="$(mktemp "${TMPDIR:-/tmp}/rd-firewall.XXXXXX")"
+  if ! download "${download_url}" "${firewall_tmp}"; then
+    echo "未找到 ${firewall_asset}，自动放行端口将在下次完整更新后启用。"
+    rm -f "${firewall_tmp}"
+    return 0
+  fi
+  install -m 0755 "${firewall_tmp}" "${BIN_DIR}/rd-firewall"
+  chown root:root "${BIN_DIR}/rd-firewall"
+  rm -f "${firewall_tmp}"
+  cat > /etc/systemd/system/rd-firewall-server.service <<EOF
+[Unit]
+Description=RelayDock server firewall sync
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=${BIN_DIR}/rd-firewall sync --state ${DATA_DIR}/firewall-desired.json --applied ${DATA_DIR}/firewall-applied.json --status ${DATA_DIR}/firewall-status.json
+EOF
+  cat > /etc/systemd/system/rd-firewall-server.path <<EOF
+[Unit]
+Description=Watch RelayDock server firewall desired ports
+
+[Path]
+PathChanged=${DATA_DIR}/firewall-desired.json
+PathModified=${DATA_DIR}/firewall-desired.json
+Unit=rd-firewall-server.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload
+    systemctl enable --now rd-firewall-server.path >/dev/null 2>&1 || true
+    if [ -f "${DATA_DIR}/firewall-desired.json" ]; then
+      systemctl start rd-firewall-server.service >/dev/null 2>&1 || true
+    fi
+  fi
+  echo "Installed ${BIN_DIR}/rd-firewall"
+}
+
 print_nginx_hint() {
   cat <<'EOF'
 
@@ -665,6 +712,7 @@ main() {
   load_db_driver
   write_unit
   install_binary
+  install_firewall_helper
   ensure_panel_listen "$(env_value "${ENV_FILE}" RELAYDOCK_LISTEN)"
   start_service
   print_nginx_hint

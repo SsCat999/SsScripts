@@ -17,7 +17,7 @@
 set -eu
 
 REPO="${RELAYDOCK_REPO:-SsCat999/SsScripts}"
-VERSION="${RELAYDOCK_VERSION:-v0.1.20}"
+VERSION="${RELAYDOCK_VERSION:-v0.1.21}"
 PREFIX="${RELAYDOCK_AGENT_PREFIX:-/opt/relaydock-agent}"
 BIN_DIR="${PREFIX}/bin"
 DATA_DIR="${PREFIX}/data"
@@ -669,6 +669,49 @@ install_binary() {
   echo "Installed ${TARGET}"
 }
 
+install_firewall_helper() {
+  firewall_asset="rd-firewall-${OS}-${ARCH}"
+  firewall_tmp="$(mktemp "${TMPDIR:-/tmp}/rd-firewall.XXXXXX")"
+  firewall_sum="${firewall_tmp}.sha256"
+  if ! download_verified_asset "${firewall_asset}" "${firewall_tmp}" "${firewall_sum}"; then
+    echo "未找到 ${firewall_asset}，节点端口自动放行将在下次完整更新后启用。"
+    rm -f "${firewall_tmp}" "${firewall_sum}"
+    return 0
+  fi
+  install -m 0755 "${firewall_tmp}" "${BIN_DIR}/rd-firewall"
+  chown root:root "${BIN_DIR}/rd-firewall"
+  rm -f "${firewall_tmp}" "${firewall_sum}"
+  cat > /etc/systemd/system/rd-firewall-agent.service <<EOF
+[Unit]
+Description=RelayDock agent firewall sync
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=${BIN_DIR}/rd-firewall sync --state ${DATA_DIR}/firewall-desired.json --applied ${DATA_DIR}/firewall-applied.json --status ${DATA_DIR}/firewall-status.json
+EOF
+  cat > /etc/systemd/system/rd-firewall-agent.path <<EOF
+[Unit]
+Description=Watch RelayDock agent firewall desired ports
+
+[Path]
+PathChanged=${DATA_DIR}/firewall-desired.json
+PathModified=${DATA_DIR}/firewall-desired.json
+Unit=rd-firewall-agent.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload
+    systemctl enable --now rd-firewall-agent.path >/dev/null 2>&1 || true
+    if [ -f "${DATA_DIR}/firewall-desired.json" ]; then
+      systemctl start rd-firewall-agent.service >/dev/null 2>&1 || true
+    fi
+  fi
+  echo "Installed ${BIN_DIR}/rd-firewall"
+}
+
 install_ctl() {
   ctl_src=""
   script_dir="$(CDPATH= cd -- "$(dirname "$0")" 2>/dev/null && pwd || true)"
@@ -880,6 +923,7 @@ main() {
   write_unit
   ensure_proxy_binary
   install_binary
+  install_firewall_helper
   install_ctl
   warn_occupied_agent_ports
   start_service
