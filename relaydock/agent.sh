@@ -17,7 +17,7 @@
 set -eu
 
 REPO="${RELAYDOCK_REPO:-SsCat999/SsScripts}"
-VERSION="${RELAYDOCK_VERSION:-v0.1.21}"
+VERSION="${RELAYDOCK_VERSION:-v0.1.22}"
 PREFIX="${RELAYDOCK_AGENT_PREFIX:-/opt/relaydock-agent}"
 BIN_DIR="${PREFIX}/bin"
 DATA_DIR="${PREFIX}/data"
@@ -107,7 +107,7 @@ parse_args() {
   if [ "${ACTION}" = "install" ] && [ -f "${ENV_FILE}" ] && [ -z "${RELAYDOCK_AGENT_TOKEN:-}" ]; then
     ACTION="update"
   fi
-  # One-click defaults: managed proxy on; empty stats listen is safer for stock builds.
+  # One-click defaults: managed proxy on. Empty stats listen uses the default loopback address; the panel node setting decides whether collection starts.
   : "${RELAYDOCK_AGENT_PROXY_MANAGED:=true}"
   : "${RELAYDOCK_AGENT_SINGBOX_BIN:=sing-box}"
   : "${RELAYDOCK_AGENT_XRAY_BIN:=xray}"

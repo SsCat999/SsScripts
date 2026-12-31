@@ -27,7 +27,7 @@ resolve_script_base() {
 }
 
 REPO="${RELAYDOCK_REPO:-SsCat999/SsScripts}"
-VERSION="${RELAYDOCK_VERSION:-v0.1.21}"
+VERSION="${RELAYDOCK_VERSION:-v0.1.22}"
 PREFIX="${RELAYDOCK_PREFIX:-/opt/relaydock}"
 BIN_DIR="${PREFIX}/bin"
 DATA_DIR="${PREFIX}/data"

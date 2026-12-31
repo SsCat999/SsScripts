@@ -4,15 +4,15 @@
 # Panel-hosted:
 #   curl -fsSL https://panel.example.com/install/tunnel.sh | sh
 # Optional:
-#   RELAYDOCK_VERSION=v0.1.21
-#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.21
+#   RELAYDOCK_VERSION=v0.1.22
+#   RELAYDOCK_PACKAGE_BASE=https://raw.githubusercontent.com/SsCat999/SsScripts/main/packages/v0.1.22
 #   RELAYDOCK_INSTALL_DIR=$HOME/.local/bin
 #   RELAYDOCK_SKIP_CHECKSUM=1
 set -eu
 
 # Prebuilt packages are published to the public SsScripts package mirror.
 REPO="${RELAYDOCK_REPO:-SsCat999/SsScripts}"
-VERSION="${RELAYDOCK_VERSION:-${RELAYDOCK_TUNNEL_VERSION:-v0.1.21}}"
+VERSION="${RELAYDOCK_VERSION:-${RELAYDOCK_TUNNEL_VERSION:-v0.1.22}}"
 INSTALL_DIR="${RELAYDOCK_INSTALL_DIR:-${HOME}/.local/bin}"
 BINARY_NAME="rd-tunnel"
 PACKAGE_BASE="${RELAYDOCK_PACKAGE_BASE:-https://raw.githubusercontent.com/${REPO}/main/packages/${VERSION}}"
